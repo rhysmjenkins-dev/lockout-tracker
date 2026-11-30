@@ -949,21 +949,31 @@
 
         <!-- ACTIVE SESSION SCREEN -->
         <div id="activeSessionScreen" class="screen">
+            <aside id="activeScoreTally" class="active-score-tally" aria-label="Current session totals" hidden></aside>
             <div class="card">
                 <h2 id="activeSessionTitle">Session Name</h2>
                 <div id="activeSessionInfo"></div>
                 <div id="activeSessionMetadata"></div>
                 <div class="hand-input-section">
-                    <h4>Hand <span id="currentHandNumber"></span></h4>
-                    <p class="hand-instructions">
-                        <strong>ℹ️ Instructions:</strong> Enter each player's score, then select who locked out. The app will automatically calculate if it was successful or false.
-                    </p>
-                    <div id="handInputs"></div>
-                    <div id="lockoutWarning" class="lockout-warning" style="display: none;"></div>
-                    <label for="handComment" class="mt-20">Hand Note (Optional)</label>
-                    <input type="text" id="handComment" placeholder="e.g. Epic comeback, close call...">
-                    <button class="btn btn-success" onclick="submitHand(event)">Submit Hand</button>
-                    <div id="handMessage" role="status" aria-live="polite"></div>
+                    <h4 class="hand-input-heading">Hand <span id="currentHandNumber"></span></h4>
+                    <h4 class="hand-input-mobile-heading">
+                        <button type="button" id="handInputToggle" class="hand-input-toggle" aria-expanded="true"
+                            aria-controls="handInputContent" onclick="toggleHandInputs()">
+                            <span>Hand <span id="mobileCurrentHandNumber"></span></span>
+                            <span class="hand-input-chevron" aria-hidden="true">▾</span>
+                        </button>
+                    </h4>
+                    <div id="handInputContent" class="hand-input-content">
+                        <p class="hand-instructions">
+                            <strong>ℹ️ Instructions:</strong> Enter each player's score, then select who locked out. The app will automatically calculate if it was successful or false.
+                        </p>
+                        <div id="handInputs"></div>
+                        <div id="lockoutWarning" class="lockout-warning" style="display: none;"></div>
+                        <label for="handComment" class="mt-20">Hand Note (Optional)</label>
+                        <input type="text" id="handComment" placeholder="e.g. Epic comeback, close call...">
+                        <button class="btn btn-success" onclick="submitHand(event)">Submit Hand</button>
+                        <div id="handMessage" role="status" aria-live="polite"></div>
+                    </div>
                 </div>
                 <div id="handHistorySection" class="hand-history" style="display: none;">
                     <h4>Hand History</h4>
@@ -971,6 +981,7 @@
                 </div>
                 <div id="sessionScores" class="game-summary"></div>
                 <div id="activeSessionCharts"></div>
+                <div id="activeSessionStatistics" class="active-session-statistics"></div>
                 <div id="activeHandHistoryBottom"></div>
                 <div class="nav-buttons">
                     <button class="btn btn-info btn-small" onclick="showAddPlayerModal()">➕ Add Player</button>

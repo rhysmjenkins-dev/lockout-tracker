@@ -2106,6 +2106,11 @@ function zeroScoreAxisGrid() {
     };
 }
 
+function wormChartPadding() {
+    // On mobile, the Worm canvas extends 20px past Manhattan's canvas for the end scores.
+    return { right: window.matchMedia('(max-width: 600px)').matches ? 40 : 52 };
+}
+
 function manhattanXAxisScale() {
     const compactLabels = window.innerWidth <= 600;
     return {
@@ -3402,8 +3407,15 @@ async function endSession(event) {
 // ============================================
 // HAND INPUT & SUBMISSION
 // ============================================
+function toggleHandInputs() {
+    const content = document.getElementById('handInputContent');
+    const collapsed = content.classList.toggle('is-collapsed');
+    document.getElementById('handInputToggle').setAttribute('aria-expanded', String(!collapsed));
+}
+
 function setupHandInputs() {
     document.getElementById('currentHandNumber').textContent = currentHandNumber;
+    document.getElementById('mobileCurrentHandNumber').textContent = currentHandNumber;
     document.getElementById('handMessage').innerHTML = '';
     document.getElementById('handComment').value = '';
     document.getElementById('lockoutWarning').style.display = 'none';
@@ -3415,7 +3427,7 @@ function setupHandInputs() {
         if (joinHand <= currentHandNumber) {
             html += '<div class="player-hand-row">' +
                 '<label for="score_' + player.player_id + '">' + player.username + (joinHand > 1 ? ' <span class="late-join-badge">H' + joinHand + '</span>' : '') + '</label>' +
-                '<input type="number" id="score_' + player.player_id + '" aria-label="Score for ' + escapeAttr(decodeHtml(player.username)) + '" placeholder="Score" min="-2" oninput="checkLockoutValidity()">' +
+                '<input type="number" id="score_' + player.player_id + '" aria-label="Score for ' + escapeAttr(decodeHtml(player.username)) + '" placeholder="Score" min="-2" onwheel="this.blur()" oninput="checkLockoutValidity()">' +
                 '<label style="display: flex; align-items: center; gap: 5px; margin: 0;"><input type="radio" name="lockout_player" aria-label="' + escapeAttr(decodeHtml(player.username)) + ' locked out" value="' + player.player_id + '" onchange="checkLockoutValidity()"> Locked Out</label>' +
                 '</div>';
         }
@@ -3692,7 +3704,7 @@ async function editHand(handNumber, event) {
             const isLockout = (lockoutPlayerId && String(lockoutPlayerId) === String(player.player_id));
             html += '<div class="player-hand-row">';
             html += '<label for="edit_score_' + player.player_id + '">' + player.username + '</label>';
-            html += '<input type="number" id="edit_score_' + player.player_id + '" aria-label="Edit score for ' + escapeAttr(decodeHtml(player.username)) + '" value="' + displayScore + '" placeholder="Score" min="-2" oninput="checkEditLockoutValidity()">';
+            html += '<input type="number" id="edit_score_' + player.player_id + '" aria-label="Edit score for ' + escapeAttr(decodeHtml(player.username)) + '" value="' + displayScore + '" placeholder="Score" min="-2" onwheel="this.blur()" oninput="checkEditLockoutValidity()">';
             html += '<label style="display: flex; align-items: center; gap: 5px; margin: 0;"><input type="radio" name="edit_lockout_player" aria-label="' + escapeAttr(decodeHtml(player.username)) + ' locked out" value="' + player.player_id + '" ' + (isLockout ? 'checked' : '') + ' onchange="checkEditLockoutValidity()"> Locked Out</label>';
             html += '</div>';
         }
@@ -3814,8 +3826,22 @@ async function deleteHand(handNumber, event) {
 // ============================================
 // ACTIVE SESSION SCORING & CHARTS
 // ============================================
+function renderActiveScoreTally(scores) {
+    const tally = document.getElementById('activeScoreTally');
+    tally.hidden = scores.length === 0;
+    tally.innerHTML = '<h3>Scores</h3><ul class="score-tally-list">' + scores.map(function(player) {
+        const name = decodeHtml(String(player.username));
+        return '<li class="score-tally-row" data-player-id="' + escapeAttr(player.player_id) +
+            '" title="' + escapeAttr(name + ': ' + formatPoints(player.total)) + '">' +
+            makePlayerLink(player.player_id, escapeHtml(name), '', 'score-tally-player') +
+            '<span class="score-tally-value">' + escapeHtml(String(player.total)) + '</span></li>';
+    }).join('') + '</ul>';
+}
+
 async function updateSessionScores(prefetchedHands, options) {
     options = options || {};
+    renderActiveScoreTally([]);
+    document.getElementById('activeSessionStatistics').innerHTML = '';
     if (!options.silent) {
     document.getElementById('sessionScores').innerHTML =
         '<div class="skeleton-card">' +
@@ -3857,17 +3883,6 @@ document.getElementById('activeHandHistoryBottom').innerHTML =
     }
     currentSessionHands = handsData.slice();
 
-if (handsData.length === 0) {
-    document.getElementById('sessionScores').innerHTML =
-        '<div class="no-active-sessions-box">' +
-            '<p>🎴 No hands played yet</p>' +
-            '<p class="text-muted text-sm">Submit your first hand above to begin tracking!</p>' +
-        '</div>';
-    document.getElementById('activeSessionCharts').innerHTML = '';
-    document.getElementById('activeHandHistoryBottom').innerHTML = '';
-    return;
-}
-
     const playerScores = {};
     let falseLockoutCount = 0;
 
@@ -3875,10 +3890,23 @@ if (handsData.length === 0) {
         const player = sessionPlayers[i];
         const startingScore = getPlayerStartingScore(player.player_id);
         playerScores[player.player_id] = {
+            player_id: player.player_id,
             username: player.username, total: startingScore, hands: [],
             lockouts: 0, lockoutScores: [], falseLockouts: 0, falseLockoutScores: [],
             totalLockouts: 0, joinHand: getPlayerJoinHand(player.player_id), startingScore: startingScore
         };
+    }
+
+    if (handsData.length === 0) {
+        renderActiveScoreTally(Object.values(playerScores).sort((a, b) => a.total - b.total));
+        document.getElementById('sessionScores').innerHTML =
+            '<div class="no-active-sessions-box">' +
+                '<p>🎴 No hands played yet</p>' +
+                '<p class="text-muted text-sm">Submit your first hand above to begin tracking!</p>' +
+            '</div>';
+        document.getElementById('activeSessionCharts').innerHTML = '';
+        document.getElementById('activeHandHistoryBottom').innerHTML = '';
+        return;
     }
 
     for (let i = 0; i < handsData.length; i++) {
@@ -3902,6 +3930,7 @@ if (handsData.length === 0) {
     }
 
     const scores = Object.values(playerScores).sort((a, b) => a.total - b.total);
+    renderActiveScoreTally(scores);
     const leader = scores[0];
     const biggestGap = scores[scores.length - 1].total - leader.total;
     let mostLockoutsPlayer = { username: 'None', lockouts: 0 };
@@ -3921,7 +3950,8 @@ if (handsData.length === 0) {
     html += '</div>';
     html += '</div>';
 
-    html += '<h3 class="mt-20">Scores</h3>';
+    document.getElementById('activeSessionStatistics').innerHTML = html;
+    html = '<h3>Scores</h3>';
     html += '<p class="text-muted text-sm mb-10">💡 Click column headers to sort</p>';
     html += '<div class="overflow-x-auto"><table class="scores-table" id="activeSessionTable"><tr>';
     html += '<th onclick="sortActiveSessionTable(0)" style="cursor: pointer; user-select: none;">Player ⇅</th>';
@@ -3960,7 +3990,7 @@ if (handsData.length === 0) {
     const chartSection = document.getElementById('activeSessionCharts');
     if (chartSection && handsData.length > 0) {
         let chartsHtml = '<h3 class="mt-20">Session Graphs</h3>';
-        chartsHtml += '<div class="chart-container"><canvas id="activeWormChart"></canvas></div>';
+        chartsHtml += '<div class="chart-container worm-chart-container"><canvas id="activeWormChart"></canvas></div>';
         chartsHtml += '<div class="chart-container"><canvas id="activeManhattanChart"></canvas></div>';
         if (scores.some(p => p.joinHand > 1)) chartsHtml += '<p class="chart-note">Worm includes ' + makeLateJoinDictionaryLink('late-join starts') + '; Manhattan shows hand scores only.</p>';
         chartSection.innerHTML = chartsHtml;
@@ -4020,7 +4050,7 @@ function drawActiveWormChart(playerHands, playerIds) {
     const labels = [];
     for (let i = 1; i <= maxHands; i++) labels.push('Hand ' + i);
     if (window._activeWormChart) window._activeWormChart.destroy();
-    window._activeWormChart = new Chart(ctx.getContext('2d'), { type: 'line', data: { labels, datasets }, plugins: [zeroScoreLinePlugin, wormEndScorePlugin], options: { responsive: true, maintainAspectRatio: false, layout: { padding: { right: 52 } }, plugins: { title: { display: true, text: 'Worm' }, legend: { display: true, position: 'top' }, tooltip: { callbacks: { label: formatWormTooltip } } }, scales: { y: { title: { display: true, text: 'Cumulative Score' }, grid: zeroScoreAxisGrid() } } } });
+    window._activeWormChart = new Chart(ctx.getContext('2d'), { type: 'line', data: { labels, datasets }, plugins: [zeroScoreLinePlugin, wormEndScorePlugin], options: { responsive: true, maintainAspectRatio: false, layout: { padding: wormChartPadding }, plugins: { title: { display: true, text: 'Worm' }, legend: { display: true, position: 'top' }, tooltip: { callbacks: { label: formatWormTooltip } } }, scales: { y: { title: { display: true, text: 'Cumulative Score' }, grid: zeroScoreAxisGrid() } } } });
 }
 
 function drawActiveManhattanChart(playerHands, playerIds) {
@@ -4478,7 +4508,7 @@ handHistoryHtml += '</div></div>';
 document.getElementById('sessionDetailHandHistory').innerHTML = handHistoryHtml;
 
     let graphsHtml = '<h3 class="mt-20">Graphs</h3>';
-    graphsHtml += '<div class="chart-container"><canvas id="wormChart"></canvas></div>';
+    graphsHtml += '<div class="chart-container worm-chart-container"><canvas id="wormChart"></canvas></div>';
     graphsHtml += '<div class="chart-container"><canvas id="manhattanChart"></canvas></div>';
     if (Object.keys(joinInfo).length > 0) graphsHtml += '<p class="chart-note">Worm includes ' + makeLateJoinDictionaryLink('late-join starts') + '; Manhattan shows hand scores only.</p>';
     document.getElementById('sessionDetailGraphs').innerHTML = graphsHtml;
@@ -4540,7 +4570,7 @@ function drawSessionWormChartWithJoinInfo(playerHandScores, sortedPlayers, playe
     const labels = [];
     for (let i = 1; i <= maxHand; i++) labels.push('Hand ' + i);
     if (window._sessionWormChart) window._sessionWormChart.destroy();
-    window._sessionWormChart = new Chart(ctx.getContext('2d'), { type: 'line', data: { labels, datasets }, plugins: [zeroScoreLinePlugin, wormEndScorePlugin], options: { responsive: true, maintainAspectRatio: false, layout: { padding: { right: 52 } }, plugins: { title: { display: true, text: 'Worm' }, legend: { display: true, position: 'top' }, tooltip: { callbacks: { label: formatWormTooltip } } }, scales: { y: { title: { display: true, text: 'Cumulative Score' }, grid: zeroScoreAxisGrid() } } } });
+    window._sessionWormChart = new Chart(ctx.getContext('2d'), { type: 'line', data: { labels, datasets }, plugins: [zeroScoreLinePlugin, wormEndScorePlugin], options: { responsive: true, maintainAspectRatio: false, layout: { padding: wormChartPadding }, plugins: { title: { display: true, text: 'Worm' }, legend: { display: true, position: 'top' }, tooltip: { callbacks: { label: formatWormTooltip } } }, scales: { y: { title: { display: true, text: 'Cumulative Score' }, grid: zeroScoreAxisGrid() } } } });
 }
 
 function drawSessionManhattanChartWithJoinInfo(playerHandScores, sortedPlayers, playerJoinHands, session) {
