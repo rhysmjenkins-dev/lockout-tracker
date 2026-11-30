@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.3-beta.2 — 2026-11-30
+
+### Christmas theme
+
+- Added a cranberry header, red tinsel and baubles, warm LED lights, falling snow and snowbanks along the bottom of the screen.
+- Decorated larger trees and added a small sleigh with two reindeer on wide screens. Snow settles on the home menu and Resume buttons.
+- The **Christmas theme** button switches between the seasonal and standard look and remembers your choice in this browser.
+- The site returns to the standard look automatically on January 1, 2027, at midnight UK time. Reduced-motion settings keep the decorations still.
+
 ## v2.3-beta.1 — 2026-11-30
 
 ### Game screen
