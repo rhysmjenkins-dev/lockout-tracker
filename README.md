@@ -4,9 +4,10 @@ A homemade card-game tracker for recording Lockout sessions, scores, statistics,
 
 ## Current release
 
-- Stable release and current build: **v2.2**
+- Live build: **v2.3-beta.1**
 - Main app: https://rhysmjenkins-dev.github.io/lockout-tracker/
-- Previous stable version: [v2.1](https://github.com/rhysmjenkins-dev/lockout-tracker/releases/tag/v2.1)
+- Latest stable release: [v2.2](https://github.com/rhysmjenkins-dev/lockout-tracker/releases/tag/v2.2)
+- Release history: [Changelog](CHANGELOG.md)
 
 The `beta/` URL redirects to the main app so existing tester bookmarks continue to work.
 
