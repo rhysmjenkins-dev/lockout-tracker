@@ -1,5 +1,23 @@
 # Changelog
 
+## v2.3 — 2026-12-01
+
+Promoted the tested beta build to stable after a live game.
+
+### Game screen
+
+- Scrolling over a score field leaves its value in place when entering or editing a hand.
+- A fixed tally keeps player scores visible beside the game on wide screens.
+- Session Statistics moved below the graphs and above Hand History.
+- Mobile players can collapse hand entry and reopen it with their scores, lockout selection and note intact.
+- The Worm and Manhattan plots align on mobile in active and completed sessions. The Worm keeps its end scores.
+
+### Christmas theme
+
+- Added falling snow, snowbanks, taller trees with red tinsel, baubles, lights and snow that settles on the menu and Resume buttons. A sleigh and reindeer appear on wide screens.
+- The **Christmas theme** switch remembers your choice in this browser. Reduced-motion settings keep decorations still.
+- The theme retires automatically at midnight UK time on January 1, 2027.
+
 ## v2.3-beta.2 — 2026-11-30
 
 ### Christmas theme
