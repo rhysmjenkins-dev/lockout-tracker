@@ -6,7 +6,7 @@
         // APP VERSION — increment this when deploying
         // changes to app.js or styles.css
         // ============================================
-        const APP_VERSION = '2.3';
+        const APP_VERSION = '2.4-beta.1';
         const ASSET_VERSION = APP_VERSION;
         document.write('<link rel="stylesheet" href="styles.css?v=' + ASSET_VERSION + '">');
         document.write('<link rel="stylesheet" href="christmas.css?v=' + ASSET_VERSION + '">');
@@ -938,8 +938,8 @@
                 <label for="falseLockoutPenalty">False Lockout Penalty</label>
                 <input type="number" id="falseLockoutPenalty" placeholder="e.g. 5" value="5" min="0">
                 <small class="display-block color-666">Points added to score when a lockout attempt fails</small>
-                <label>Select Players</label>
-                <div id="playerSelectionList" class="loading">Loading players...</div>
+                <label for="playerSelectionListSearch" id="playerSelectionLabel">Select Players</label>
+                <div id="playerSelectionList" class="long-list-scroll session-player-picker" role="group" aria-labelledby="playerSelectionLabel">Loading players...</div>
                 <label>Session Photo (Optional)</label>
                 <div id="createSessionPhotoUpload"></div>
                 <button class="btn btn-success" onclick="createSession(event)">Start Session</button>
@@ -968,7 +968,13 @@
                         <p class="hand-instructions">
                             <strong>ℹ️ Instructions:</strong> Enter each player's score, then select who locked out. The app will automatically calculate if it was successful or false.
                         </p>
-                        <div id="handInputs"></div>
+                        <div class="hand-entry-grid">
+                            <div id="handInputs"></div>
+                            <aside id="handEntryScores" class="hand-entry-scores" aria-labelledby="handEntryScoresTitle" hidden>
+                                <h3 id="handEntryScoresTitle">Current Scores</h3>
+                                <ul id="handEntryScoreList" class="score-tally-list"></ul>
+                            </aside>
+                        </div>
                         <div id="lockoutWarning" class="lockout-warning" style="display: none;"></div>
                         <label for="handComment" class="mt-20">Hand Note (Optional)</label>
                         <input type="text" id="handComment" placeholder="e.g. Epic comeback, close call...">
@@ -1236,7 +1242,7 @@
     </script>
     <div class="app-footer">
         <button type="button" class="footer-feedback-link footer-feedback-button" onclick="showFeedbackModal()">💬 Feedback or bug report</button>
-        <div id="releaseVersion" class="release-version">Lockout Tracker · v2.3</div>
+        <div id="releaseVersion" class="release-version">Lockout Tracker · v2.4-beta.1</div>
     </div>
 </body>
 </html>

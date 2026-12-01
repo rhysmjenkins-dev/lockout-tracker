@@ -17,6 +17,7 @@ const PROVISIONAL_K = 40;
 const STANDARD_K = 24;
 const DEFAULT_FALSE_LOCKOUT_PENALTY = 5;
 const MIN_SCORE = -2;
+const MAX_HAND_SCORE = 999;
 const PUBLIC_SNAPSHOT_STORAGE_KEY = 'lockout_public_snapshot_2_1';
 const PUBLIC_SNAPSHOT_DIRTY_KEY = 'lockout_public_snapshot_2_1_dirty';
 const PROFILE_SNAPSHOT_PREFIX = 'lockout_player_profile_2_1_';
@@ -1761,7 +1762,11 @@ function drawEloHistoryChart(sessionsData, allHistoryData) {
     const ctx = document.getElementById('eloHistoryChart');
     if (!ctx) return;
     if (!sessionsData || !allHistoryData || sessionsData.error || allHistoryData.error) return;
-    const colors = CHART_COLORS;
+    const colors = [
+        '#245a9b', '#c23d32', '#078568', '#8c4dab',
+        '#b96b05', '#087e92', '#ab366e', '#587e25',
+        '#6c503c', '#4b58cf', '#94411d', '#586576'
+    ];
 
     const completedSessions = sessionsData
         .filter(s => s.session.date_ended && s.session.date_ended !== '')
@@ -1806,8 +1811,9 @@ function drawEloHistoryChart(sessionsData, allHistoryData) {
             borderColor: colors[i % colors.length],
             backgroundColor: 'transparent',
             borderWidth: 2,
+            borderDash: i >= colors.length ? [5, 3] : [],
             tension: 0.1,
-            pointRadius: 2,
+            pointRadius: () => window.innerWidth < 600 ? 1 : 2,
             pointHoverRadius: 4,
             pointHitRadius: 8
         });
@@ -3401,6 +3407,11 @@ function toggleHandInputs() {
     document.getElementById('handInputToggle').setAttribute('aria-expanded', String(!collapsed));
 }
 
+function isHandScoreOverLimit(input) {
+    // A previously saved score may exceed the new limit.
+    return input.valueAsNumber > MAX_HAND_SCORE && input.valueAsNumber !== Number(input.defaultValue);
+}
+
 function setupHandInputs() {
     document.getElementById('currentHandNumber').textContent = currentHandNumber;
     document.getElementById('mobileCurrentHandNumber').textContent = currentHandNumber;
@@ -3415,8 +3426,8 @@ function setupHandInputs() {
         if (joinHand <= currentHandNumber) {
             html += '<div class="player-hand-row">' +
                 '<label for="score_' + player.player_id + '">' + player.username + (joinHand > 1 ? ' <span class="late-join-badge">H' + joinHand + '</span>' : '') + '</label>' +
-                '<input type="number" id="score_' + player.player_id + '" aria-label="Score for ' + escapeAttr(decodeHtml(player.username)) + '" placeholder="Score" min="-2" onwheel="this.blur()" oninput="checkLockoutValidity()">' +
-                '<label style="display: flex; align-items: center; gap: 5px; margin: 0;"><input type="radio" name="lockout_player" aria-label="' + escapeAttr(decodeHtml(player.username)) + ' locked out" value="' + player.player_id + '" onchange="checkLockoutValidity()"> Locked Out</label>' +
+                '<input type="number" id="score_' + player.player_id + '" aria-label="Score for ' + escapeAttr(decodeHtml(player.username)) + '" placeholder="Score" min="-2" max="' + MAX_HAND_SCORE + '" onwheel="this.blur()" oninput="checkLockoutValidity()">' +
+                '<label class="hand-lockout-option"><input type="radio" name="lockout_player" aria-label="' + escapeAttr(decodeHtml(player.username)) + ' locked out" value="' + player.player_id + '" onchange="checkLockoutValidity()"> Locked Out</label>' +
                 '</div>';
         }
     }
@@ -3432,8 +3443,9 @@ function checkLockoutValidity() {
     for (let i = 0; i < sessionPlayers.length; i++) {
         const player = sessionPlayers[i];
         if (getPlayerJoinHand(player.player_id) <= currentHandNumber) {
-            const scoreVal = document.getElementById('score_' + player.player_id).value.trim();
-            if (scoreVal === '') { warningDiv.style.display = 'none'; return; }
+            const scoreInput = document.getElementById('score_' + player.player_id);
+            const scoreVal = scoreInput.value.trim();
+            if (scoreVal === '' || isHandScoreOverLimit(scoreInput)) { warningDiv.style.display = 'none'; return; }
             scores.push({ player_id: player.player_id, score: parseFloat(scoreVal) });
         }
     }
@@ -3522,6 +3534,7 @@ async function submitHand(event) {
             if (scoreVal === '') { messageDiv.innerHTML = '<div class="error">Please enter all scores</div>'; setButtonLoading(submitBtn, false); return; }
             const scoreNum = parseFloat(scoreVal);
             if (scoreNum < MIN_SCORE) { messageDiv.innerHTML = '<div class="error">Minimum score is -2 (two Red Kings)</div>'; hapticFeedback('error'); setButtonLoading(submitBtn, false); return; }
+            if (isHandScoreOverLimit(scoreInput)) { messageDiv.innerHTML = '<div class="error">Maximum score is 999</div>'; setButtonLoading(submitBtn, false); scoreInput.focus(); return; }
             scores.push({ player_id: player.player_id, score: scoreNum });
         }
     }
@@ -3692,8 +3705,8 @@ async function editHand(handNumber, event) {
             const isLockout = (lockoutPlayerId && String(lockoutPlayerId) === String(player.player_id));
             html += '<div class="player-hand-row">';
             html += '<label for="edit_score_' + player.player_id + '">' + player.username + '</label>';
-            html += '<input type="number" id="edit_score_' + player.player_id + '" aria-label="Edit score for ' + escapeAttr(decodeHtml(player.username)) + '" value="' + displayScore + '" placeholder="Score" min="-2" onwheel="this.blur()" oninput="checkEditLockoutValidity()">';
-            html += '<label style="display: flex; align-items: center; gap: 5px; margin: 0;"><input type="radio" name="edit_lockout_player" aria-label="' + escapeAttr(decodeHtml(player.username)) + ' locked out" value="' + player.player_id + '" ' + (isLockout ? 'checked' : '') + ' onchange="checkEditLockoutValidity()"> Locked Out</label>';
+            html += '<input type="number" id="edit_score_' + player.player_id + '" aria-label="Edit score for ' + escapeAttr(decodeHtml(player.username)) + '" value="' + displayScore + '" placeholder="Score" min="-2" max="' + MAX_HAND_SCORE + '" onwheel="this.blur()" oninput="checkEditLockoutValidity()">';
+            html += '<label class="hand-lockout-option"><input type="radio" name="edit_lockout_player" aria-label="' + escapeAttr(decodeHtml(player.username)) + ' locked out" value="' + player.player_id + '" ' + (isLockout ? 'checked' : '') + ' onchange="checkEditLockoutValidity()"> Locked Out</label>';
             html += '</div>';
         }
     }
@@ -3713,8 +3726,9 @@ function checkEditLockoutValidity() {
     for (let i = 0; i < sessionPlayers.length; i++) {
         const player = sessionPlayers[i];
         if (getPlayerJoinHand(player.player_id) <= currentEditingHand) {
-            const scoreVal = document.getElementById('edit_score_' + player.player_id).value.trim();
-            if (scoreVal === '') { warningDiv.style.display = 'none'; return; }
+            const scoreInput = document.getElementById('edit_score_' + player.player_id);
+            const scoreVal = scoreInput.value.trim();
+            if (scoreVal === '' || isHandScoreOverLimit(scoreInput)) { warningDiv.style.display = 'none'; return; }
             scores.push({ player_id: player.player_id, score: parseFloat(scoreVal) });
         }
     }
@@ -3745,6 +3759,7 @@ async function saveEditedHand(event) {
             if (scoreVal === '') { messageDiv.innerHTML = '<div class="error">Please enter all scores</div>'; setButtonLoading(saveBtn, false); return; }
             const scoreNum = parseFloat(scoreVal);
             if (scoreNum < MIN_SCORE) { messageDiv.innerHTML = '<div class="error">Minimum score is -2 (two Red Kings)</div>'; hapticFeedback('error'); setButtonLoading(saveBtn, false); return; }
+            if (isHandScoreOverLimit(scoreInput)) { messageDiv.innerHTML = '<div class="error">Maximum score is 999</div>'; setButtonLoading(saveBtn, false); scoreInput.focus(); return; }
             scores.push({ player_id: player.player_id, score: scoreNum });
         }
     }
@@ -3816,14 +3831,17 @@ async function deleteHand(handNumber, event) {
 // ============================================
 function renderActiveScoreTally(scores) {
     const tally = document.getElementById('activeScoreTally');
-    tally.hidden = scores.length === 0;
-    tally.innerHTML = '<h3>Scores</h3><ul class="score-tally-list">' + scores.map(function(player) {
+    const handEntryScores = document.getElementById('handEntryScores');
+    const rows = scores.map(function(player) {
         const name = decodeHtml(String(player.username));
         return '<li class="score-tally-row" data-player-id="' + escapeAttr(player.player_id) +
             '" title="' + escapeAttr(name + ': ' + formatPoints(player.total)) + '">' +
             makePlayerLink(player.player_id, escapeHtml(name), '', 'score-tally-player') +
             '<span class="score-tally-value">' + escapeHtml(String(player.total)) + '</span></li>';
-    }).join('') + '</ul>';
+    }).join('');
+    tally.hidden = handEntryScores.hidden = scores.length === 0;
+    tally.innerHTML = '<ul class="score-tally-list">' + rows + '</ul>';
+    document.getElementById('handEntryScoreList').innerHTML = rows;
 }
 
 async function updateSessionScores(prefetchedHands, options) {

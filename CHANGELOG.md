@@ -1,5 +1,23 @@
 # Changelog
 
+## v2.4-beta.1 — 2026-12-01
+
+### Game screen
+
+- Mobile hand entry and hand editing use narrower score fields and place **Locked Out** beside them.
+- The hand forms accept entered scores from **−2** to **999**. Older scores above 999 can be kept when editing an existing hand.
+- On desktop, one panel combines score entry on the left with current totals on the right. Instructions, the hand note and Submit span the full panel.
+- On wide screens, the floating tally uses a transparent background, compact avatar spacing and larger white scores.
+
+### Elo and session setup
+
+- Elo Rating History uses 12 distinct colours, dashed lines when colours are reused and smaller points on mobile. Legend toggling and chart tooltips are available.
+- New Session has a scrollable player list with search above it. Selections stay checked while filtering the roster.
+
+### Appearance
+
+- Score fields, notes and other text entry controls use white backgrounds. Scrollbars use light tracks with grey thumbs, and Locked Out selectors have white centres with a coloured dot when selected.
+
 ## v2.3 — 2026-12-01
 
 Promoted the tested beta build to stable after a live game.

@@ -62,7 +62,6 @@ body.christmas-theme {
 .christmas-theme input[type="radio"],
 .christmas-theme input[type="checkbox"] { accent-color: var(--primary); }
 .christmas-theme .scores-table th[onclick]:active { background: #153c30 !important; }
-.christmas-theme .active-score-tally { border-color: #d8cba9; }
 .christmas-theme .header {
     position: relative;
     margin-bottom: 22px;
