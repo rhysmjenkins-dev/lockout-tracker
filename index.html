@@ -6,7 +6,7 @@
         // APP VERSION — increment this when deploying
         // changes to app.js or styles.css
         // ============================================
-        const APP_VERSION = '2.4-beta.1';
+        const APP_VERSION = '2.4-beta.2';
         const ASSET_VERSION = APP_VERSION;
         document.write('<link rel="stylesheet" href="styles.css?v=' + ASSET_VERSION + '">');
         document.write('<link rel="stylesheet" href="christmas.css?v=' + ASSET_VERSION + '">');
@@ -956,25 +956,25 @@
                 <div id="activeSessionInfo"></div>
                 <div id="activeSessionMetadata"></div>
                 <div class="hand-input-section">
-                    <h4 class="hand-input-heading">Hand <span id="currentHandNumber"></span></h4>
-                    <h4 class="hand-input-mobile-heading">
-                        <button type="button" id="handInputToggle" class="hand-input-toggle" aria-expanded="true"
-                            aria-controls="handInputContent" onclick="toggleHandInputs()">
-                            <span>Hand <span id="mobileCurrentHandNumber"></span></span>
-                            <span class="hand-input-chevron" aria-hidden="true">▾</span>
-                        </button>
-                    </h4>
-                    <div id="handInputContent" class="hand-input-content">
-                        <p class="hand-instructions">
-                            <strong>ℹ️ Instructions:</strong> Enter each player's score, then select who locked out. The app will automatically calculate if it was successful or false.
-                        </p>
-                        <div class="hand-entry-grid">
-                            <div id="handInputs"></div>
-                            <aside id="handEntryScores" class="hand-entry-scores" aria-labelledby="handEntryScoresTitle" hidden>
-                                <h3 id="handEntryScoresTitle">Current Scores</h3>
-                                <ul id="handEntryScoreList" class="score-tally-list"></ul>
-                            </aside>
+                    <div class="hand-entry-header">
+                        <div class="hand-entry-controls">
+                            <h4 class="hand-input-heading">Hand <span id="currentHandNumber"></span></h4>
+                            <h4 class="hand-input-mobile-heading">
+                                <button type="button" id="handInputToggle" class="hand-input-toggle" aria-expanded="true"
+                                    aria-controls="handInputContent" onclick="toggleHandInputs()">
+                                    <span>Hand <span id="mobileCurrentHandNumber"></span></span>
+                                    <span class="hand-input-chevron" aria-hidden="true">▾</span>
+                                </button>
+                            </h4>
+                            <details id="handInstructions" class="hand-instructions-popout">
+                                <summary>Instructions</summary>
+                                <p class="hand-instructions">Enter each player's score, then select who locked out. The app will automatically calculate if it was successful or false.</p>
+                            </details>
                         </div>
+                        <h3 class="hand-entry-scores-heading">Current Scores</h3>
+                    </div>
+                    <div id="handInputContent" class="hand-input-content">
+                        <div id="handInputs"></div>
                         <div id="lockoutWarning" class="lockout-warning" style="display: none;"></div>
                         <label for="handComment" class="mt-20">Hand Note (Optional)</label>
                         <input type="text" id="handComment" placeholder="e.g. Epic comeback, close call...">
@@ -1242,7 +1242,7 @@
     </script>
     <div class="app-footer">
         <button type="button" class="footer-feedback-link footer-feedback-button" onclick="showFeedbackModal()">💬 Feedback or bug report</button>
-        <div id="releaseVersion" class="release-version">Lockout Tracker · v2.4-beta.1</div>
+        <div id="releaseVersion" class="release-version">Lockout Tracker · v2.4-beta.2</div>
     </div>
 </body>
 </html>

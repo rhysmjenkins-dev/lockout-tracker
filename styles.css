@@ -180,7 +180,44 @@ label { display: block; margin-top: 15px; font-weight: 600; color: var(--text-me
 }
 .player-item input[type="checkbox"] { width: auto; margin: 0; min-width: 24px; min-height: 24px; }
 .player-item input[type="radio"] { width: auto; margin: 0; min-width: 24px; min-height: 24px; }
-.hand-input-section { background: var(--bg-light); padding: 20px; border-radius: 8px; margin: 20px 0; }
+.hand-input-section {
+    --hand-entry-columns: minmax(0, 1fr) minmax(12rem, 30%);
+    background: var(--bg-light); padding: 20px; border-radius: 8px; margin: 20px 0;
+}
+.hand-entry-controls {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+}
+.hand-instructions-popout summary {
+    padding: 10px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--white);
+    color: var(--primary-dark);
+    cursor: pointer;
+    font-size: 0.85rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.hand-instructions-popout summary:focus-visible {
+    outline: 3px solid #ffd54f;
+    outline-offset: 3px;
+}
+.hand-instructions {
+    position: absolute;
+    inset: calc(100% + 6px) auto auto 0;
+    z-index: 5;
+    width: min(100%, 30rem);
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--warning-light);
+    box-shadow: 0 8px 20px rgba(0,0,0,0.16);
+    font-size: 0.9em;
+}
 .player-hand-row {
     display: grid; grid-template-columns: minmax(0, 1fr) 5.25rem max-content; gap: 10px;
     align-items: center; padding: 10px 12px; background: var(--white); border-radius: 8px; margin: 8px 0;
@@ -233,7 +270,7 @@ label { display: block; margin-top: 15px; font-weight: 600; color: var(--text-me
 .active-session-statistics h3 { margin-bottom: 10px; color: var(--primary); }
 @media (max-width: 959px) {
     .hand-input-heading { display: none; }
-    .hand-input-mobile-heading { display: block; }
+    .hand-input-mobile-heading { display: block; flex: 1; }
     .hand-input-toggle {
         display: flex;
         align-items: center;
@@ -255,7 +292,7 @@ label { display: block; margin-top: 15px; font-weight: 600; color: var(--text-me
     .hand-input-toggle[aria-expanded="false"] .hand-input-chevron { transform: rotate(-90deg); }
     .hand-input-content.is-collapsed { display: none; }
 }
-.active-score-tally, .hand-entry-scores { display: none; }
+.active-score-tally, .hand-entry-scores-heading, .hand-entry-player-total { display: none; }
 .score-tally-list { list-style: none; }
 .score-tally-row {
     display: flex;
@@ -276,30 +313,41 @@ label { display: block; margin-top: 15px; font-weight: 600; color: var(--text-me
     line-height: 1.25;
 }
 @media (min-width: 960px) {
-    .hand-entry-grid {
+    .hand-entry-header, .hand-entry-player {
         display: grid;
-        grid-template-columns: minmax(0, 1fr) minmax(12rem, 30%);
+        grid-template-columns: var(--hand-entry-columns);
         gap: 16px;
     }
-    .hand-entry-grid .player-hand-row:first-child { margin-top: 0; }
-    .hand-entry-grid .player-hand-row:last-child { margin-bottom: 0; }
-    .hand-entry-scores:not([hidden]) {
-        display: flex;
-        flex-direction: column;
-        padding: 16px;
-        border: 1px solid var(--border);
-        border-radius: 8px;
+    .hand-entry-player .player-hand-row { margin: 4px 0; }
+    .hand-entry-scores-heading, .hand-entry-player-total {
+        padding: 8px 16px;
+        border-inline: 1px solid var(--border);
         background: var(--white);
     }
-    .hand-entry-scores h3 {
-        margin-bottom: 8px;
+    .hand-entry-scores-heading {
+        display: flex;
+        align-items: center;
+        border: 1px solid var(--border);
+        border-radius: 8px 8px 0 0;
         font-size: 1rem;
         color: var(--primary-dark);
     }
-    .hand-entry-scores .score-tally-list {
-        display: grid;
-        grid-auto-rows: minmax(44px, 1fr);
-        flex: 1;
+    .hand-entry-player-total {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        position: relative;
+    }
+    .hand-entry-player:not(:last-child) .hand-entry-player-total::after {
+        content: "";
+        position: absolute;
+        inset: auto 16px 0;
+        border-bottom: 1px solid var(--border);
+    }
+    .hand-entry-player:last-child .hand-entry-player-total {
+        border-radius: 0 0 8px 8px;
+        box-shadow: 0 1px 0 var(--border);
     }
 }
 @keyframes sessionFadeIn { from { opacity: 0; } to { opacity: 1; } }
@@ -903,13 +951,6 @@ label { display: block; margin-top: 15px; font-weight: 600; color: var(--text-me
 .session-history-scores { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: var(--bg-light); border-radius: 6px; }
 
 /* === TIDY-UP ADDITIONS === */
-.hand-instructions {
-    background: var(--warning-light);
-    padding: 10px;
-    border-radius: 5px;
-    margin: 10px 0;
-    font-size: 0.9em;
-}
 .confirm-box {
     background: var(--warning-light);
     padding: 15px;

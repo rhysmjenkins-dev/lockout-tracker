@@ -3424,11 +3424,12 @@ function setupHandInputs() {
         const player = sessionPlayers[i];
         const joinHand = getPlayerJoinHand(player.player_id);
         if (joinHand <= currentHandNumber) {
-            html += '<div class="player-hand-row">' +
+            html += '<div class="hand-entry-player"><div class="player-hand-row">' +
                 '<label for="score_' + player.player_id + '">' + player.username + (joinHand > 1 ? ' <span class="late-join-badge">H' + joinHand + '</span>' : '') + '</label>' +
                 '<input type="number" id="score_' + player.player_id + '" aria-label="Score for ' + escapeAttr(decodeHtml(player.username)) + '" placeholder="Score" min="-2" max="' + MAX_HAND_SCORE + '" onwheel="this.blur()" oninput="checkLockoutValidity()">' +
                 '<label class="hand-lockout-option"><input type="radio" name="lockout_player" aria-label="' + escapeAttr(decodeHtml(player.username)) + ' locked out" value="' + player.player_id + '" onchange="checkLockoutValidity()"> Locked Out</label>' +
-                '</div>';
+                '</div><div class="hand-entry-player-total" data-current-score-player="' +
+                escapeAttr(player.player_id) + '"></div></div>';
         }
     }
     handInputs.innerHTML = html;
@@ -3831,17 +3832,24 @@ async function deleteHand(handNumber, event) {
 // ============================================
 function renderActiveScoreTally(scores) {
     const tally = document.getElementById('activeScoreTally');
-    const handEntryScores = document.getElementById('handEntryScores');
+    const scoresByPlayer = new Map(scores.map(player => [String(player.player_id), player]));
     const rows = scores.map(function(player) {
         const name = decodeHtml(String(player.username));
         return '<li class="score-tally-row" data-player-id="' + escapeAttr(player.player_id) +
             '" title="' + escapeAttr(name + ': ' + formatPoints(player.total)) + '">' +
-            makePlayerLink(player.player_id, escapeHtml(name), '', 'score-tally-player') +
-            '<span class="score-tally-value">' + escapeHtml(String(player.total)) + '</span></li>';
+            playerTallyContent(player, name) + '</li>';
     }).join('');
-    tally.hidden = handEntryScores.hidden = scores.length === 0;
+    tally.hidden = scores.length === 0;
     tally.innerHTML = '<ul class="score-tally-list">' + rows + '</ul>';
-    document.getElementById('handEntryScoreList').innerHTML = rows;
+    document.querySelectorAll('#handInputs [data-current-score-player]').forEach(cell => {
+        const player = scoresByPlayer.get(cell.dataset.currentScorePlayer);
+        cell.innerHTML = player ? playerTallyContent(player, decodeHtml(String(player.username))) : '';
+    });
+}
+
+function playerTallyContent(player, name) {
+    return makePlayerLink(player.player_id, escapeHtml(name), '', 'score-tally-player') +
+        '<span class="score-tally-value">' + escapeHtml(String(player.total)) + '</span>';
 }
 
 async function updateSessionScores(prefetchedHands, options) {
@@ -5406,8 +5414,15 @@ window.addEventListener('popstate', function(event) {
 });
 
 document.addEventListener('keydown', function(event) {
-    if (event.key === 'Escape' && activePhotoOverlay) {
+    if (event.key !== 'Escape') return;
+    if (activePhotoOverlay) {
         closePhotoFullscreen();
+        return;
+    }
+    const instructions = document.getElementById('handInstructions');
+    if (instructions?.open && instructions.getClientRects().length) {
+        instructions.open = false;
+        instructions.querySelector('summary').focus();
     }
 });
 
@@ -5416,6 +5431,8 @@ document.addEventListener('keydown', function(event) {
 // ============================================
 document.addEventListener('click', function(e) {
     if (e.target.classList.contains('btn')) hapticFeedback('light');
+    const instructions = document.getElementById('handInstructions');
+    if (instructions?.open && !instructions.contains(e.target)) instructions.open = false;
 });
 
 // ============================================

@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.4-beta.2 — 2026-12-02
+
+### Hand entry
+
+- **Instructions** opens a popout beside the hand number. Close it with the button, Escape or a click outside.
+- On desktop, **Current Scores** starts alongside the hand heading. Each total lines up with the matching player's score entry field and updates when a hand is saved.
+
 ## v2.4-beta.1 — 2026-12-01
 
 ### Game screen
