@@ -6,7 +6,7 @@
         // APP VERSION — increment this when deploying
         // changes to app.js or styles.css
         // ============================================
-        const APP_VERSION = '2.4-beta.2';
+        const APP_VERSION = '2.4-beta.3';
         const ASSET_VERSION = APP_VERSION;
         document.write('<link rel="stylesheet" href="styles.css?v=' + ASSET_VERSION + '">');
         document.write('<link rel="stylesheet" href="christmas.css?v=' + ASSET_VERSION + '">');
@@ -221,7 +221,7 @@
                 <h2>📱 How to Use the Lockout Tracker</h2>
                 <div class="banner-purple banner-center">
                     <h3 class="heading-banner">📊 OVERVIEW</h3>
-                    <p class="banner-body-lg">This app tracks your Lockout game sessions, records hand-by-hand scores, and generates detailed statistics. Enter each player's <strong>raw hand score</strong>, select who declared lockout, and the app handles the final calculations automatically. For gameplay, see the <a href="#rulesScreen" class="inline-link" onclick="showScreen('rulesScreen'); return false;">Official Rules</a> and <a href="#dictionaryScreen" class="inline-link" onclick="showScreen('dictionaryScreen'); showDictionarySection('glossary'); return false;">Glossary</a>.</p>
+                    <p class="banner-body-lg">This app tracks your Lockout game sessions, records hand-by-hand scores, and generates detailed statistics. Enter each player's <strong>raw hand score</strong>, then select who declared lockout or choose <strong>No Lockout</strong>. For gameplay, see the <a href="#rulesScreen" class="inline-link" onclick="showScreen('rulesScreen'); return false;">Official Rules</a> and <a href="#dictionaryScreen" class="inline-link" onclick="showScreen('dictionaryScreen'); showDictionarySection('glossary'); return false;">Glossary</a>.</p>
                 </div>
                 <div class="scroll-container-lg">
 
@@ -284,14 +284,14 @@
                                         <li>Example: If the declarer reveals 3 points, enter <strong>3</strong></li>
                                     </ul>
                                 </li>
-                                <li><strong>Select Who Locked Out</strong>
+                                <li><strong>Choose the Hand Outcome</strong>
                                     <ul class="list-nested">
-                                        <li>Tap the radio button next to the player who declared lockout</li>
+                                        <li>Select the player who declared lockout, or choose <strong>No Lockout</strong> if the hand ended at the end of the draw pile under the one-card rule</li>
                                     </ul>
                                 </li>
                                 <li><strong><a href="#" class="inline-link" onclick="showScreen('dictionaryScreen'); showDictionarySection('glossary', 'glossaryFalseLockout'); return false;">False Lockout</a> Detection</strong>
                                     <ul class="list-nested">
-                                        <li>The app automatically checks if the lockout is valid:
+                                        <li>If a player declared lockout, the app checks whether it was valid:
                                             <ul class="list-nested-tight">
                                                 <li>✅ Valid: Score ≤ 5 AND strictly lowest</li>
                                                 <li>❌ False: Score > 5 OR tied/higher than another player</li>
@@ -313,6 +313,7 @@
                                                 <li><strong>Successful lockout:</strong> Player scores 0 (or keeps negative score)</li>
                                                 <li><strong>False lockout:</strong> Player scores lockout score + penalty</li>
                                                 <li><strong>Other players:</strong> Keep their raw hand scores</li>
+                                                <li><strong>No Lockout:</strong> Everyone keeps their raw hand score</li>
                                             </ul>
                                         </li>
                                     </ul>
@@ -347,8 +348,8 @@
                             <ul class="list-indented">
                                 <li><strong>Edit a hand:</strong> Tap <strong>"Edit"</strong> next to any hand in the history
                                     <ul class="list-nested">
-                                        <li>Modify scores, change who locked out, update notes</li>
-                                        <li>False lockout detection runs again</li>
+                                        <li>Modify scores, choose a different declarer or No Lockout, and update notes</li>
+                                        <li>If a player is selected, false lockout detection runs again</li>
                                     </ul>
                                 </li>
                                 <li><strong>Delete the most recent hand:</strong> Tap <strong>"Delete"</strong> (only available for the last hand)</li>
@@ -584,7 +585,7 @@
                 <h2>📜 Lockout - Official Rules</h2>
                 <div class="banner-purple banner-center">
                     <h3 class="heading-banner">🎯 OBJECTIVE</h3>
-                    <p class="banner-body-lg">Be the player with the lowest <a href="#" class="inline-link" onclick="showScreen('dictionaryScreen'); showDictionarySection('glossary', 'glossaryCumulativeScore'); return false;">cumulative score</a> at the end of the session by winning hands through successful lockouts.</p>
+                    <p class="banner-body-lg">Be the player with the lowest <a href="#" class="inline-link" onclick="showScreen('dictionaryScreen'); showDictionarySection('glossary', 'glossaryCumulativeScore'); return false;">cumulative score</a> at the end of the session.</p>
                 </div>
                 <div class="scroll-container-lg">
 
@@ -657,7 +658,7 @@
                             <strong>ℹ️ First Turn Exception:</strong> The first player must draw from the draw pile (no discard pile exists yet).
                         </div>
                         <div class="info-box">
-                            <strong>ℹ️ When Draw Pile Runs Out:</strong> Shuffle the discard pile face down to create a new draw pile, leaving only the current top card as the discard pile.
+                            <strong>ℹ️ When Draw Pile Runs Out:</strong> If the hand hasn't ended under the one-card rule below, shuffle the discard pile face down to create a new draw pile. Leave the top discard face up.
                         </div>
                     </div>
 
@@ -756,13 +757,14 @@
                     <!-- LOCKOUT -->
                     <div class="banner-green">
                         <h3 class="heading-lockout">🔒 LOCKOUT</h3>
-                        <p class="p-lockout-intro">Lockout is how you win a hand!</p>
+                        <p class="p-lockout-intro">A successful lockout wins the hand.</p>
                         <div class="lockout-box-translucent">
-                            <h4 class="mb-10">When to Lockout</h4>
+                            <h4 class="mb-10">When to Declare Lockout</h4>
                             <ul class="list-indented">
                                 <li><strong>Only at the start of your turn</strong> (before drawing)</li>
                                 <li>Your hand total must be <strong>5 or less</strong> (minimum: -2 with two <a href="#" class="inline-link" onclick="showScreen('dictionaryScreen'); showDictionarySection('glossary', 'glossaryRedKing'); return false;">Red Kings</a>)</li>
-                                <li><strong>Only one player can lockout per hand</strong></li>
+                                <li><strong>Only one player can declare lockout per hand</strong></li>
+                                <li>When everyone has exactly one card and nobody has declared lockout, use the one-card rule below</li>
                             </ul>
                         </div>
                         <div class="lockout-box-translucent">
@@ -796,6 +798,16 @@
                             <h4 class="mb-10">Other Players</h4>
                             <p>All other players score their final hand totals (no change to 0, even if they have the lowest score after a false lockout).</p>
                         </div>
+                    </div>
+
+                    <div class="section-box section-box-blue" id="rulesNoLockout">
+                        <h3 class="section-heading-blue">Ending a hand without a lockout</h3>
+                        <ol class="list-indented">
+                            <li>When everyone has exactly one card and nobody has declared lockout, keep playing to the end of the draw pile without declaring lockout. Finish the final turn, including any slams. If everyone still has exactly one card, reveal the cards and score each card's normal value. Record the hand as <strong>No Lockout</strong>.</li>
+                            <li>If the draw pile has already run out and been rebuilt at least once in this hand, the table may agree to shorten play when everyone has exactly one card and a substantial part of the draw pile remains. Split the remaining draw pile into two roughly equal halves. Play with the top half and set the bottom half aside.</li>
+                            <li>If a player gains an extra card in their hand, resume normal play. If you shortened the draw pile, put the set-aside half back beneath it. Drawing a card to swap or discard doesn't count as gaining an extra card. The hand can end without a lockout only if everyone has exactly one card at the end of the draw pile.</li>
+                        </ol>
+                        <p class="p-mt-15">If someone has already declared lockout, finish that lockout using the normal final-turn rules.</p>
                     </div>
 
                     <!-- WINNING -->
@@ -958,23 +970,31 @@
                 <div class="hand-input-section">
                     <div class="hand-entry-header">
                         <div class="hand-entry-controls">
+                            <details id="handInstructions" class="hand-instructions-popout">
+                                <summary>
+                                    <span class="hand-instructions-icon" aria-hidden="true">i</span>
+                                    <span class="hand-instructions-label">Instructions</span>
+                                </summary>
+                                <p class="hand-instructions">Enter each player's revealed score, then select who locked out or choose <strong>No Lockout</strong>. With No Lockout, everyone keeps the score you enter.</p>
+                            </details>
                             <h4 class="hand-input-heading">Hand <span id="currentHandNumber"></span></h4>
                             <h4 class="hand-input-mobile-heading">
                                 <button type="button" id="handInputToggle" class="hand-input-toggle" aria-expanded="true"
                                     aria-controls="handInputContent" onclick="toggleHandInputs()">
-                                    <span>Hand <span id="mobileCurrentHandNumber"></span></span>
+                                    <span class="hand-input-title">Hand <span id="mobileCurrentHandNumber"></span></span>
                                     <span class="hand-input-chevron" aria-hidden="true">▾</span>
                                 </button>
                             </h4>
-                            <details id="handInstructions" class="hand-instructions-popout">
-                                <summary>Instructions</summary>
-                                <p class="hand-instructions">Enter each player's score, then select who locked out. The app will automatically calculate if it was successful or false.</p>
-                            </details>
                         </div>
                         <h3 class="hand-entry-scores-heading">Current Scores</h3>
                     </div>
                     <div id="handInputContent" class="hand-input-content">
                         <div id="handInputs"></div>
+                        <div class="hand-entry-player">
+                            <div class="player-hand-row hand-no-lockout-row">
+                                <label class="hand-lockout-option no-lockout-option"><input type="radio" id="noLockoutOption" name="lockout_player" value="" onchange="checkLockoutValidity()"> No Lockout</label>
+                            </div>
+                        </div>
                         <div id="lockoutWarning" class="lockout-warning" style="display: none;"></div>
                         <label for="handComment" class="mt-20">Hand Note (Optional)</label>
                         <input type="text" id="handComment" placeholder="e.g. Epic comeback, close call...">
@@ -1008,6 +1028,9 @@
                 <button class="modal-close" onclick="closeEditModal()" aria-label="Close edit hand dialog">&times;</button>
             </div>
             <div id="editHandInputs"></div>
+            <div class="player-hand-row hand-no-lockout-row">
+                <label class="hand-lockout-option no-lockout-option"><input type="radio" id="editNoLockoutOption" name="edit_lockout_player" value="" onchange="checkEditLockoutValidity()"> No Lockout</label>
+            </div>
             <div id="editLockoutWarning" class="lockout-warning" style="display: none;"></div>
             <label for="editHandComment" class="mt-20">Hand Note (Optional)</label>
             <input type="text" id="editHandComment" placeholder="e.g. Epic comeback, close call...">
@@ -1242,7 +1265,7 @@
     </script>
     <div class="app-footer">
         <button type="button" class="footer-feedback-link footer-feedback-button" onclick="showFeedbackModal()">💬 Feedback or bug report</button>
-        <div id="releaseVersion" class="release-version">Lockout Tracker · v2.4-beta.2</div>
+        <div id="releaseVersion" class="release-version">Lockout Tracker · v2.4-beta.3</div>
     </div>
 </body>
 </html>

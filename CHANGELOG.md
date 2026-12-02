@@ -1,5 +1,22 @@
 # Changelog
 
+## v2.4-beta.3 — 2026-12-02
+
+### Hand entry
+
+- Added **No Lockout** to hand entry and editing. Everyone keeps their revealed score, with no lockout winner or penalty. Hand History shows the outcome in active and completed sessions.
+- **No Lockout** lines up with the players' **Locked Out** controls on phones and desktops.
+- The hand number is centred above score entry, with the Instructions icon on the left. On phones, the arrow on the right collapses or expands the form and keeps the current entries.
+- On phones, the compact score field sits on the left and **Locked Out** sits on the right beneath each player's name.
+
+### Rules
+
+- Added the one-card rule to Official Rules and score-entry guidance. If everyone has one card when the draw pile runs out, players reveal their cards and score their points. After a reshuffle, players can agree to shorten the draw pile when a substantial portion remains. Normal play resumes if anyone gains a card.
+
+### Deployment
+
+- Requires Apps Script 2.2.1. The existing spreadsheet schema supports this release.
+
 ## v2.4-beta.2 — 2026-12-02
 
 ### Hand entry

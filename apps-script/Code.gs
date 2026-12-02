@@ -1,8 +1,8 @@
-// Lockout Tracker v2.2 - Apps Script runtime bundle
+// Lockout Tracker v2.2.1 - Apps Script runtime bundle
 // This file is the GitHub source of truth for the deployed backend.
 // The bundled sections are retained in one file; completed migration code is excluded.
 // ===== Code.gs =====
-var V2_VERSION = '2.2';
+var V2_VERSION = '2.2.1';
 var V2_READ_ACTIONS = {
 getPlayers: true,
 getSessions: true,
@@ -1272,7 +1272,15 @@ if (typeof rawScores === 'string') {
 try { rawScores = JSON.parse(rawScores); } catch (err) { throw v2Error('VALIDATION', 'Scores are invalid.'); }
 }
 if (!Array.isArray(rawScores)) throw v2Error('VALIDATION', 'Scores are required.');
-var lockoutPlayerId = String(v2Id(p.lockout_player_id, 'Lockout player'));
+var noLockout = p.no_lockout === true;
+var lockoutPlayerId = noLockout ? '' : String(v2Id(p.lockout_player_id, 'Lockout player'));
+if (noLockout && (
+String(p.lockout_player_id == null ? '' : p.lockout_player_id).trim() ||
+String(p.lockout_score == null ? '' : p.lockout_score).trim() ||
+(p.false_lockout !== undefined && p.false_lockout !== false)
+)) {
+throw v2Error('VALIDATION', 'A hand with no lockout cannot include a lockout declaration.');
+}
 var expectedPlayers = v2PlayersForHand(session, handNumber);
 var byPlayer = {};
 for (var i = 0; i < rawScores.length; i++) {
@@ -1284,8 +1292,11 @@ if (Object.keys(byPlayer).length !== expectedPlayers.length) throw v2Error('VALI
 for (var j = 0; j < expectedPlayers.length; j++) {
 if (byPlayer[expectedPlayers[j]] === undefined) throw v2Error('VALIDATION', 'Scores do not match the active players.');
 }
+var rawLockout = '';
+var falseLockout = false;
+if (!noLockout) {
 if (expectedPlayers.indexOf(lockoutPlayerId) === -1) throw v2Error('VALIDATION', 'Lockout player is not active in this hand.');
-var rawLockout = v2Integer(
+rawLockout = v2Integer(
 p.lockout_score !== undefined && p.lockout_score !== '' ? p.lockout_score : byPlayer[lockoutPlayerId],
 'Lockout score',
 -2,
@@ -1298,7 +1309,7 @@ Object.keys(byPlayer).forEach(function(pid) {
 if (byPlayer[pid] < lowest) { lowest = byPlayer[pid]; lowestCount = 1; }
 else if (byPlayer[pid] === lowest) lowestCount++;
 });
-var falseLockout = rawLockout > 5 || rawLockout !== lowest || lowestCount !== 1;
+falseLockout = rawLockout > 5 || rawLockout !== lowest || lowestCount !== 1;
 var storedPenalty = session.false_lockout_penalty;
 var penalty = v2Integer(
 storedPenalty === '' || storedPenalty === null || storedPenalty === undefined
@@ -1309,6 +1320,7 @@ storedPenalty === '' || storedPenalty === null || storedPenalty === undefined
 100
 );
 byPlayer[lockoutPlayerId] = falseLockout ? rawLockout + penalty : (rawLockout < 0 ? rawLockout : 0);
+}
 return {
 scores: expectedPlayers.map(function(pid) { return { player_id: pid, score: byPlayer[pid] }; }),
 lockoutPlayerId: lockoutPlayerId,
@@ -2666,7 +2678,7 @@ issues.push('Hand ' + handId + ' is marked false lockout without a lockout playe
 }
 });
 Object.keys(handLockouts).forEach(function(key) {
-if (handLockouts[key].length !== 1) issues.push('Session/hand ' + key + ' has ' + handLockouts[key].length + ' lockout markers; expected 1.');
+if (handLockouts[key].length > 1) issues.push('Session/hand ' + key + ' has ' + handLockouts[key].length + ' lockout markers; expected at most 1.');
 });
 Object.keys(handGroups).forEach(function(groupKey) {
 var parts = groupKey.split('|');

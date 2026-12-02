@@ -3417,6 +3417,7 @@ function setupHandInputs() {
     document.getElementById('mobileCurrentHandNumber').textContent = currentHandNumber;
     document.getElementById('handMessage').innerHTML = '';
     document.getElementById('handComment').value = '';
+    document.getElementById('noLockoutOption').checked = false;
     document.getElementById('lockoutWarning').style.display = 'none';
     const handInputs = document.getElementById('handInputs');
     let html = '';
@@ -3438,7 +3439,7 @@ function setupHandInputs() {
 function checkLockoutValidity() {
     const warningDiv = document.getElementById('lockoutWarning');
     const lockoutRadio = document.querySelector('input[name="lockout_player"]:checked');
-    if (!lockoutRadio) { warningDiv.style.display = 'none'; return; }
+    if (!lockoutRadio?.value) { warningDiv.style.display = 'none'; return; }
     const lockoutPlayerId = lockoutRadio.value;
     const scores = [];
     for (let i = 0; i < sessionPlayers.length; i++) {
@@ -3460,6 +3461,30 @@ function checkLockoutValidity() {
     }
 }
 
+function handScorePayload(scores, lockoutPlayerId) {
+    if (!lockoutPlayerId) {
+        return {
+            scores: JSON.stringify(scores),
+            no_lockout: true,
+            lockout_player_id: '',
+            lockout_score: '',
+            false_lockout: false
+        };
+    }
+    const { isFalseLockout, lockoutPlayerScore } = determineFalseLockout(scores, lockoutPlayerId);
+    const penalty = getFalseLockoutPenalty(currentSession.false_lockout_penalty);
+    const declarer = scores.find(score => String(score.player_id) === lockoutPlayerId);
+    if (declarer) {
+        declarer.score = isFalseLockout ? lockoutPlayerScore + penalty : Math.min(lockoutPlayerScore, 0);
+    }
+    return {
+        scores: JSON.stringify(scores),
+        lockout_player_id: lockoutPlayerId,
+        lockout_score: lockoutPlayerScore,
+        false_lockout: isFalseLockout
+    };
+}
+
 function submittedHandMatchesState(payload, hands) {
     let expectedScores;
     try {
@@ -3477,6 +3502,11 @@ function submittedHandMatchesState(payload, hands) {
         const expected = expectedScores[i];
         const stored = storedByPlayer[String(expected.player_id)];
         if (!stored || Number(stored.score) !== Number(expected.score)) return false;
+    }
+    if (payload.no_lockout === true) {
+        return storedRows.every(hand => !String(hand.lockout_player_id ?? '').trim() &&
+            !String(hand.lockout_score ?? '').trim() &&
+            hand.false_lockout != 1 && String(hand.false_lockout).toLowerCase() !== 'true');
     }
     const lockoutRow = storedByPlayer[String(payload.lockout_player_id)];
     if (!lockoutRow || String(lockoutRow.lockout_player_id) !== String(payload.lockout_player_id)) return false;
@@ -3521,7 +3551,7 @@ async function submitHand(event) {
     const scores = [];
     const lockoutRadio = document.querySelector('input[name="lockout_player"]:checked');
     if (!lockoutRadio) {
-        messageDiv.innerHTML = '<div class="error">Please select who locked out</div>';
+        messageDiv.innerHTML = '<div class="error">Select who locked out or choose No Lockout.</div>';
         setButtonLoading(submitBtn, false);
         return;
     }
@@ -3539,26 +3569,16 @@ async function submitHand(event) {
             scores.push({ player_id: player.player_id, score: scoreNum });
         }
     }
-    const { isFalseLockout, lockoutPlayerScore } = determineFalseLockout(scores, lockoutPlayerId);
-    let falseLockout = isFalseLockout;
-    if (document.getElementById('lockoutWarning').style.display === 'block') {
+    if (lockoutPlayerId && document.getElementById('lockoutWarning').style.display === 'block') {
         if (!confirm('This will be marked as a FALSE LOCKOUT. Continue?')) { setButtonLoading(submitBtn, false); return; }
-    }
-    const penalty = getFalseLockoutPenalty(currentSession.false_lockout_penalty);
-    const lockoutScoreValue = lockoutPlayerScore;
-    for (let i = 0; i < scores.length; i++) {
-        if (String(scores[i].player_id) === String(lockoutPlayerId)) {
-            scores[i].score = falseLockout ? lockoutScoreValue + penalty : (lockoutScoreValue < 0 ? lockoutScoreValue : 0);
-            break;
-        }
     }
     const comment = document.getElementById('handComment').value.trim();
     let hostPlayer = allPlayers.find(p => p.player_id == currentSession.host_player_id);
     const payload = {
         session_id: currentSession.session_id, hand_number: currentHandNumber,
-        scores: JSON.stringify(scores), lockout_player_id: lockoutPlayerId,
-        false_lockout: falseLockout, editor_name: hostPlayer ? hostPlayer.username : 'Unknown',
-        comment: comment, lockout_score: lockoutScoreValue,
+        ...handScorePayload(scores, lockoutPlayerId),
+        editor_name: hostPlayer ? hostPlayer.username : 'Unknown',
+        comment: comment,
         client_request_id: createClientRequestId()
     };
     let data = await apiCall('addHand', payload);
@@ -3654,7 +3674,7 @@ if (h.lockout_score !== null && h.lockout_score !== undefined && h.lockout_score
         html += '<div class="hand-item"><div class="hand-item-info">';
         html += '<strong>Hand ' + handNum + '</strong><br>';
         html += '<small>' + scoreText + '</small><br>';
-        html += '<small>Lockout: ' + lockoutPlayer + (isFalseLockout ? ' (FALSE)' : '') + '</small>';
+        html += '<small>' + (lockoutPlayer ? 'Lockout: ' + lockoutPlayer + (isFalseLockout ? ' (FALSE)' : '') : 'No Lockout') + '</small>';
         if (handComment) html += '<br><small class="comment-text">💬 ' + handComment + '</small>';
         html += '</div><div class="hand-item-actions">';
         html += '<button class="btn btn-warning btn-small" onclick="editHand(' + handNum + ', event)">Edit</button>';
@@ -3680,12 +3700,11 @@ async function editHand(handNumber, event) {
     currentEditingHand = handNumber;
     document.getElementById('editHandNumber').textContent = handNumber;
     document.getElementById('editLockoutWarning').style.display = 'none';
-    let html = '', lockoutPlayerId = null, isFalseLockout = false, handComment = '';
+    let html = '', lockoutPlayerId = null, handComment = '';
     for (let i = 0; i < handsToEdit.length; i++) {
         const hand = handsToEdit[i];
         if (hand.lockout_player_id && String(hand.lockout_player_id) === String(hand.player_id)) {
             lockoutPlayerId = hand.player_id;
-            isFalseLockout = (hand.false_lockout == 1 || hand.false_lockout === true);
         }
         if (hand.comment && !handComment) handComment = hand.comment;
     }
@@ -3712,6 +3731,7 @@ async function editHand(handNumber, event) {
         }
     }
     document.getElementById('editHandInputs').innerHTML = html;
+    document.getElementById('editNoLockoutOption').checked = !handsToEdit.some(hand => hand.lockout_player_id);
     document.getElementById('editHandComment').value = decodeHtml(handComment);
     document.getElementById('editHandModal').classList.add('active');
     setTimeout(checkEditLockoutValidity, 100);
@@ -3721,7 +3741,7 @@ async function editHand(handNumber, event) {
 function checkEditLockoutValidity() {
     const warningDiv = document.getElementById('editLockoutWarning');
     const lockoutRadio = document.querySelector('input[name="edit_lockout_player"]:checked');
-    if (!lockoutRadio) { warningDiv.style.display = 'none'; return; }
+    if (!lockoutRadio?.value) { warningDiv.style.display = 'none'; return; }
     const lockoutPlayerId = lockoutRadio.value;
     const scores = [];
     for (let i = 0; i < sessionPlayers.length; i++) {
@@ -3749,7 +3769,7 @@ async function saveEditedHand(event) {
     setButtonLoading(saveBtn, true);
     const scores = [];
     const lockoutRadio = document.querySelector('input[name="edit_lockout_player"]:checked');
-    if (!lockoutRadio) { messageDiv.innerHTML = '<div class="error">Please select who locked out</div>'; setButtonLoading(saveBtn, false); return; }
+    if (!lockoutRadio) { messageDiv.innerHTML = '<div class="error">Select who locked out or choose No Lockout.</div>'; setButtonLoading(saveBtn, false); return; }
     const lockoutPlayerId = lockoutRadio.value;
     for (let i = 0; i < sessionPlayers.length; i++) {
         const player = sessionPlayers[i];
@@ -3764,26 +3784,16 @@ async function saveEditedHand(event) {
             scores.push({ player_id: player.player_id, score: scoreNum });
         }
     }
-    const { isFalseLockout, lockoutPlayerScore } = determineFalseLockout(scores, lockoutPlayerId);
-    let falseLockout = isFalseLockout;
-    if (document.getElementById('editLockoutWarning').style.display === 'block') {
+    if (lockoutPlayerId && document.getElementById('editLockoutWarning').style.display === 'block') {
         if (!confirm('This will be marked as a FALSE LOCKOUT. Continue?')) { setButtonLoading(saveBtn, false); return; }
-    }
-    const penalty = getFalseLockoutPenalty(currentSession.false_lockout_penalty);
-    const lockoutScoreValue = lockoutPlayerScore;
-    for (let i = 0; i < scores.length; i++) {
-        if (String(scores[i].player_id) === String(lockoutPlayerId)) {
-            scores[i].score = falseLockout ? lockoutScoreValue + penalty : (lockoutScoreValue < 0 ? lockoutScoreValue : 0);
-            break;
-        }
     }
     const comment = document.getElementById('editHandComment').value.trim();
     let hostPlayer = allPlayers.find(p => p.player_id == currentSession.host_player_id);
     const data = await apiCall('updateHand', {
         session_id: currentSession.session_id, hand_number: currentEditingHand,
-        scores: JSON.stringify(scores), lockout_player_id: lockoutPlayerId,
-        false_lockout: falseLockout, editor_name: hostPlayer ? hostPlayer.username : 'Unknown',
-        comment: comment, lockout_score: lockoutScoreValue
+        ...handScorePayload(scores, lockoutPlayerId),
+        editor_name: hostPlayer ? hostPlayer.username : 'Unknown',
+        comment: comment
     });
     if (data.error) {
         messageDiv.innerHTML = actionErrorHtml(data, 'The hand could not be updated.', true);
@@ -4514,7 +4524,7 @@ if (h.lockout_score !== null && h.lockout_score !== undefined && h.lockout_score
     scoreText = scoreText.slice(0, -3);
     handHistoryHtml += '<div class="hand-item"><div class="hand-item-info">';
     handHistoryHtml += '<strong>Hand ' + handNum + '</strong><br><small>' + scoreText + '</small><br>';
-    handHistoryHtml += '<small>Lockout: ' + lockoutPlayer + (isFalseLockout ? ' (FALSE)' : '') + '</small>';
+    handHistoryHtml += '<small>' + (lockoutPlayer ? 'Lockout: ' + lockoutPlayer + (isFalseLockout ? ' (FALSE)' : '') : 'No Lockout') + '</small>';
     if (handComment) handHistoryHtml += '<br><small class="comment-text">💬 ' + handComment + '</small>';
     handHistoryHtml += '</div></div>';
 }
