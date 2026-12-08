@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.4-beta.4 — 2026-12-08
+
+### Hand entry
+
+- On desktop, **Current Scores** and the matching score-entry rows sort from lowest running total to highest. Players with tied scores keep their original relative order.
+- On mobile, score-entry rows stay in the original player order. Scores already entered, the selected lockout option and the hand note are preserved when resizing the window.
+
 ## v2.4-beta.3 — 2026-12-02
 
 ### Hand entry

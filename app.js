@@ -3401,6 +3401,10 @@ async function endSession(event) {
 // ============================================
 // HAND INPUT & SUBMISSION
 // ============================================
+// Match the breakpoint for the inline Current Scores column in styles.css.
+const desktopHandEntry = window.matchMedia('(min-width: 960px)');
+desktopHandEntry.addEventListener('change', orderHandEntryPlayers);
+
 function toggleHandInputs() {
     const content = document.getElementById('handInputContent');
     const collapsed = content.classList.toggle('is-collapsed');
@@ -3425,7 +3429,7 @@ function setupHandInputs() {
         const player = sessionPlayers[i];
         const joinHand = getPlayerJoinHand(player.player_id);
         if (joinHand <= currentHandNumber) {
-            html += '<div class="hand-entry-player"><div class="player-hand-row">' +
+            html += '<div class="hand-entry-player" data-session-order="' + i + '"><div class="player-hand-row">' +
                 '<label for="score_' + player.player_id + '">' + player.username + (joinHand > 1 ? ' <span class="late-join-badge">H' + joinHand + '</span>' : '') + '</label>' +
                 '<input type="number" id="score_' + player.player_id + '" aria-label="Score for ' + escapeAttr(decodeHtml(player.username)) + '" placeholder="Score" min="-2" max="' + MAX_HAND_SCORE + '" onwheel="this.blur()" oninput="checkLockoutValidity()">' +
                 '<label class="hand-lockout-option"><input type="radio" name="lockout_player" aria-label="' + escapeAttr(decodeHtml(player.username)) + ' locked out" value="' + player.player_id + '" onchange="checkLockoutValidity()"> Locked Out</label>' +
@@ -3434,6 +3438,24 @@ function setupHandInputs() {
         }
     }
     handInputs.innerHTML = html;
+}
+
+function orderHandEntryPlayers() {
+    const handInputs = document.getElementById('handInputs');
+    const byScore = desktopHandEntry.matches;
+    const rows = Array.from(handInputs.children).sort((a, b) => {
+        const scoreDifference = byScore ? Number(a.dataset.runningTotal) - Number(b.dataset.runningTotal) : 0;
+        return scoreDifference || Number(a.dataset.sessionOrder) - Number(b.dataset.sessionOrder);
+    });
+    const focusedControl = document.activeElement;
+    // Move the existing rows so drafts survive and tab order matches the screen.
+    rows.forEach((row, index) => {
+        const current = handInputs.children[index];
+        if (row !== current) handInputs.insertBefore(row, current);
+    });
+    if (handInputs.contains(focusedControl) && document.activeElement !== focusedControl) {
+        focusedControl.focus({ preventScroll: true });
+    }
 }
 
 function checkLockoutValidity() {
@@ -3854,7 +3876,9 @@ function renderActiveScoreTally(scores) {
     document.querySelectorAll('#handInputs [data-current-score-player]').forEach(cell => {
         const player = scoresByPlayer.get(cell.dataset.currentScorePlayer);
         cell.innerHTML = player ? playerTallyContent(player, decodeHtml(String(player.username))) : '';
+        if (player) cell.parentElement.dataset.runningTotal = player.total;
     });
+    if (scores.length) orderHandEntryPlayers();
 }
 
 function playerTallyContent(player, name) {
