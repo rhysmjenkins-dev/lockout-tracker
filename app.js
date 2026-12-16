@@ -68,7 +68,6 @@ let homeDashboardRefreshPromise = null;
 let homeBackgroundRefreshTimer = null;
 let publicSnapshotNeedsRefresh = false;
 let navigationIntentId = 0;
-let screenTransitionTimer = null;
 const readResponseCache = new Map();
 const readRequestInFlight = new Map();
 const readSnapshotRefreshInFlight = new Map();
@@ -99,10 +98,6 @@ const READ_CACHE_TTL = {
 
 function beginNavigationIntent() {
     navigationIntentId++;
-    if (screenTransitionTimer) {
-        clearTimeout(screenTransitionTimer);
-        screenTransitionTimer = null;
-    }
     return navigationIntentId;
 }
 
@@ -156,8 +151,18 @@ function loadExternalScript(url, globalName) {
     return promise;
 }
 
-function loadChartLibrary() {
-    return loadExternalScript(CHART_LIBRARY_URL, 'Chart');
+function queueChartDraw(canvasId, draw, onError) {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas) return;
+    // A second save or a switch to another player may replace this canvas while loading.
+    loadExternalScript(CHART_LIBRARY_URL, 'Chart').then(function() {
+        if (!window.Chart) throw new Error('Chart library unavailable');
+        requestAnimationFrame(function() {
+            if (canvas.isConnected) draw();
+        });
+    }).catch(function() {
+        if (canvas.isConnected && onError) onError();
+    });
 }
 
 function loadConfettiLibrary() {
@@ -347,11 +352,11 @@ function filterPlayerList(list, query, status) {
 }
 
 function playersAlphabetically(players) {
-    return (Array.isArray(players) ? players : []).slice().sort(function(a, b) {
-        const aName = decodeHtml(String(a && a.username || '')).trim();
-        const bName = decodeHtml(String(b && b.username || '')).trim();
-        return aName.localeCompare(bName, 'en-GB', { sensitivity: 'base', numeric: true });
-    });
+    const collator = new Intl.Collator('en-GB', { sensitivity: 'base', numeric: true });
+    return (Array.isArray(players) ? players : [])
+        .map(player => ({ player, name: decodeHtml(player && player.username).trim() }))
+        .sort((a, b) => collator.compare(a.name, b.name))
+        .map(entry => entry.player);
 }
 
 function getDeviceId() {
@@ -731,9 +736,14 @@ function hydrateStoredReadSnapshot(action, params) {
     const stored = loadStoredReadSnapshot(action, params);
     if (!stored) return null;
     const cacheKey = apiCacheKey(action, params || {});
-    if (!readResponseCache.has(cacheKey)) {
+    const cached = readResponseCache.get(cacheKey);
+    if (!cached) {
         storeReadResponse(action, params || {}, stored.data, Date.now());
     }
+    // With an expired memory entry, apiCall itself will already fetch fresh data.
+    const now = Date.now();
+    stored.needsRefresh = now - stored.stored_at >= READ_SNAPSHOT_REFRESH_MS &&
+        (!cached || now - cached.storedAt < READ_CACHE_TTL[action]);
     return stored;
 }
 
@@ -819,9 +829,9 @@ function invalidateFrontendDataForAction(action, params) {
         markPublicSnapshotDirty();
         return;
     }
-    if (SESSION_ACTIONS.has(action)) {
+    if (action === 'createSession' || SESSION_ACTIONS.has(action)) {
         const sessionId = params && params.session_id || (currentSession && currentSession.session_id);
-        clearSessionReadCaches(sessionId);
+        if (action !== 'createSession') clearSessionReadCaches(sessionId);
         clearFrontendReadActions([
             'getHomeData', 'getSessions', 'getRecentSessions', 'getStatsSummary'
         ]);
@@ -1631,20 +1641,22 @@ async function showEloStats(requestedIntentId, options) {
         ? requestedIntentId
         : beginNavigationIntent();
     const contentDiv = document.getElementById('statsContent');
-    const storedSnapshot = hydrateStoredReadSnapshot('getEloStatsData', {});
+    // Keep compact responses separate from full snapshots read by older tabs.
+    const chartParams = { chart_only: '1' };
+    const storedSnapshot = hydrateStoredReadSnapshot('getEloStatsData', chartParams);
     if (!storedSnapshot && !options.preserveContent) {
         contentDiv.innerHTML = tableLoadingSkeletonHtml('Loading ELO statistics...', 5, 4);
     }
 
     // One combined read avoids three separate Apps Script round-trips.
-    let eloStatsData = await apiCall('getEloStatsData', {});
+    let eloStatsData = await apiCall('getEloStatsData', chartParams);
     let ratingsData;
     let sessionsData;
     let allHistoryData;
     if (eloStatsData && !eloStatsData.error) {
         applySessionHistoryBundle(eloStatsData, Date.now());
         ratingsData = eloStatsData.elo_ratings || [];
-        sessionsData = eloStatsData.sessions_with_hands || [];
+        sessionsData = eloStatsData.chart_sessions || eloStatsData.sessions_with_hands || [];
         allHistoryData = eloStatsData.elo_history_all || [];
     } else {
         if (!isCurrentNavigationIntent(intentId)) return;
@@ -1698,17 +1710,20 @@ async function showEloStats(requestedIntentId, options) {
     contentDiv.dataset.statsView = 'elo';
     delete contentDiv.dataset.comparisonKey;
 
-    // Canvas now exists in the DOM — draw immediately with pre-fetched data
-    drawEloHistoryChart(sessionsData, allHistoryData);
-    if (!options.skipStoredRefresh && storedSnapshot &&
-        Date.now() - Number(storedSnapshot.stored_at) >= READ_SNAPSHOT_REFRESH_MS) {
+    queueChartDraw('eloHistoryChart', function() {
+        drawEloHistoryChart(sessionsData, allHistoryData);
+    }, function() {
+        document.getElementById('eloChartContainer').innerHTML =
+            '<p class="text-muted text-sm p-15">Chart unavailable. The rating table is unaffected.</p>';
+    });
+    if (!options.skipStoredRefresh && storedSnapshot?.needsRefresh) {
         const finishRefreshFeedback = beginDelayedRefreshFeedback(
             contentDiv,
             'eloStatsRefreshStatus',
             'Updating ELO statistics...',
             storedSnapshot.data
         );
-        refreshStoredReadInBackground('getEloStatsData', {}, function() {
+        refreshStoredReadInBackground('getEloStatsData', chartParams, function() {
             if (isCurrentNavigationIntent(intentId)) {
                 return showEloStats(intentId, { skipStoredRefresh: true, preserveContent: true });
             }
@@ -1749,15 +1764,6 @@ function sortEloStatsTable(columnIndex) {
 }
 
 function drawEloHistoryChart(sessionsData, allHistoryData) {
-    if (!window.Chart) {
-        loadChartLibrary()
-            .then(function() { drawEloHistoryChart(sessionsData, allHistoryData); })
-            .catch(function() {
-                const container = document.getElementById('eloChartContainer');
-                if (container) container.innerHTML = '<p class="text-muted text-sm p-15">Chart unavailable. The rating table is unaffected.</p>';
-            });
-        return;
-    }
     const container = document.getElementById('eloChartContainer');
     const ctx = document.getElementById('eloHistoryChart');
     if (!ctx) return;
@@ -2020,7 +2026,10 @@ function escapeHtml(str) {
 }
 
 function decodeHtml(str) {
-    const doc = new DOMParser().parseFromString(String(str || ''), 'text/html');
+    const text = String(str || '');
+    // Preserve the HTML parser's whitespace, entity and markup handling.
+    if (!/^\s|[<&\r\0]/.test(text)) return text;
+    const doc = new DOMParser().parseFromString(text, 'text/html');
     return doc.documentElement.textContent || '';
 }
 
@@ -2221,6 +2230,63 @@ function getPlayerStartingScore(playerId) {
 
 function getPlayerJoinHand(playerId) {
     return getSessionPlayerJoinDetails(currentSession, playerId).hand;
+}
+
+// Apps Script 2.2.1 returns hand rows without the recalculated join records.
+// Only players who already played count towards the average at each join.
+function refreshLateJoinStarts(session, hands) {
+    if (!session.player_join_info || session.player_join_info === '{}' || !Array.isArray(hands)) return false;
+    let joins;
+    try { joins = JSON.parse(session.player_join_info); } catch (error) { return false; }
+    if (!joins || typeof joins !== 'object') return false;
+    const byHand = new Map();
+    for (const row of hands) {
+        const number = Number(row.hand_number);
+        if (!byHand.has(number)) byHand.set(number, []);
+        byHand.get(number).push(row);
+    }
+    const starts = new Map();
+    const totals = new Map();
+    let changed = false;
+    const joiners = Object.entries(joins).map(([id, info]) => ({
+        id, hand: Number(info?.hand ?? info), score: Number(info?.starting_score || 0)
+    })).sort((a, b) => a.hand - b.hand);
+    let next = 1;
+    for (const join of joiners) {
+        if (!Number.isInteger(join.hand) || join.hand < 1 || join.hand > 10000) return false;
+        while (next < join.hand) {
+            for (const row of byHand.get(next) || []) {
+                const id = String(row.player_id);
+                totals.set(id, (totals.get(id) ?? starts.get(id) ?? 0) + Number(row.score));
+            }
+            next++;
+        }
+        const sum = Array.from(totals.values()).reduce((a, b) => a + b, 0);
+        const score = totals.size ? Math.round(sum / totals.size) : 0;
+        starts.set(join.id, score);
+        if (score !== join.score) {
+            joins[join.id] = { hand: join.hand, starting_score: score };
+            changed = true;
+        }
+    }
+    if (changed) session.player_join_info = JSON.stringify(joins);
+    return changed;
+}
+
+function applySavedJoinInfo(session, data) {
+    session.joinScorePending = false;
+    if (typeof data.player_join_info === 'string') {
+        session.player_join_info = data.player_join_info;
+    } else {
+        // Older servers already recalculate on edit and delete.
+        refreshLateJoinStarts(session, data.hands);
+    }
+}
+
+function needsLateJoinSave() {
+    if (!currentSession?.joinScorePending || publicConfig.version === '2.2.2') return false;
+    alert('A late player’s starting score still needs saving. Open the latest hand, check the scores and save the edit before adding another player or ending the session.');
+    return true;
 }
 
 // ============================================
@@ -2585,28 +2651,15 @@ function showScreen(screenId, skipHistory, requestedIntentId) {
         homeBackgroundRefreshTimer = null;
     }
 
-    const screens = document.querySelectorAll('.screen');
+    const destination = document.getElementById(screenId);
+    if (!destination) return false;
     const currentScreen = document.querySelector('.screen.active');
-    if (currentScreen) {
-        currentScreen.style.opacity = '0';
-        currentScreen.style.transform = 'translateY(-10px)';
+    if (currentScreen && currentScreen !== destination) {
+        currentScreen.classList.remove('active');
+        resetLoadingStates(currentScreen);
     }
-
-    if (screenTransitionTimer) clearTimeout(screenTransitionTimer);
-    screenTransitionTimer = setTimeout(function() {
-        if (!isCurrentNavigationIntent(intentId)) return;
-        for (let i = 0; i < screens.length; i++) {
-            screens[i].classList.remove('active');
-            screens[i].style.opacity = '';
-            screens[i].style.transform = '';
-        }
-        const destination = document.getElementById(screenId);
-        if (!destination) return;
-        destination.classList.add('active');
-        if (currentScreen && currentScreen !== destination) resetLoadingStates(currentScreen);
-        window.scrollTo(0, 0);
-        screenTransitionTimer = null;
-    }, 150);
+    destination.classList.add('active');
+    window.scrollTo(0, 0);
 
     if (!skipHistory) {
         const currentState = history.state || {};
@@ -2629,17 +2682,8 @@ function showScreen(screenId, skipHistory, requestedIntentId) {
     if (screenId === 'dictionaryScreen') {
         showDictionarySection('lingo');
     }
-    if (screenId === 'startSessionScreen') {
-        setTimeout(function() {
-            if (isCurrentNavigationIntent(intentId)) loadPlayersForSession();
-        }, 150);
-    }
-    if (screenId === 'homeScreen') {
-        setTimeout(function() {
-            if (!isCurrentNavigationIntent(intentId)) return;
-            loadHomeDashboard();
-        }, 150);
-    }
+    if (screenId === 'startSessionScreen') loadPlayersForSession(intentId);
+    if (screenId === 'homeScreen') loadHomeDashboard();
     return intentId;
 }
 
@@ -2742,6 +2786,8 @@ function renderPodcasts(episodes) {
         return;
     }
 
+    // Fetch durations as the audio controls approach the viewport.
+    const preload = window.IntersectionObserver ? 'none' : 'metadata';
     content.innerHTML = episodes.map(function(episode) {
         const audioFile = safePodcastAudioFile(episode.audio_file);
         if (!audioFile) return '';
@@ -2750,19 +2796,29 @@ function renderPodcasts(episodes) {
             '<h3>' + escapeHtml(episode.title || 'Lockout Podcast') + '</h3>' +
             (episode.date ? '<p class="podcast-date">' + escapeHtml(formatPodcastDate(episode.date)) + '</p>' : '') +
             (description ? '<p class="podcast-description">' + escapeHtml(description) + '</p>' : '') +
-            '<audio class="podcast-audio" controls preload="metadata">' +
+            '<audio class="podcast-audio" controls preload="' + preload + '">' +
                 '<source src="' + escapeAttr(audioFile) + '">' +
                 'Your browser does not support audio playback.' +
             '</audio>' +
         '</article>';
     }).join('') || '<div class="empty-state">No playable podcast episodes were found.</div>';
+    if (window.IntersectionObserver) {
+        const observer = new IntersectionObserver(function(entries) {
+            for (const entry of entries) {
+                if (!entry.isIntersecting) continue;
+                entry.target.preload = 'metadata';
+                observer.unobserve(entry.target);
+            }
+        }, { root: content, rootMargin: '160px' });
+        content.querySelectorAll('audio').forEach(audio => observer.observe(audio));
+    }
 }
 
 async function loadPodcasts(forceRefresh) {
     const content = document.getElementById('podcastsContent');
     if (!content) return;
     if (podcastEpisodesCache && !forceRefresh) {
-        renderPodcasts(podcastEpisodesCache);
+        if (!content.querySelector('audio')) renderPodcasts(podcastEpisodesCache);
         return;
     }
 
@@ -2790,23 +2846,23 @@ async function loadPodcasts(forceRefresh) {
 // ============================================
 // PLAYER MANAGEMENT
 // ============================================
-async function loadPlayersForSession() {
+async function loadPlayersForSession(intentId = getNavigationIntent()) {
     const playerList = document.getElementById('playerSelectionList');
     if (!allPlayers.length) {
         playerList.innerHTML = listLoadingSkeletonHtml('Loading players...', 3);
     }
     await ensurePlayersLoaded();
+    if (!isCurrentNavigationIntent(intentId)) return;
     const sortedPlayers = playersAlphabetically(allPlayers);
     const hostSelect = document.getElementById('sessionHost');
-    hostSelect.innerHTML = '<option value="">Select host...</option>';
-    for (let i = 0; i < sortedPlayers.length; i++) {
-        hostSelect.innerHTML += '<option value="' + sortedPlayers[i].player_id + '">' + sortedPlayers[i].username + '</option>';
-    }
-    installSearchableSelect(hostSelect, 'Search hosts…');
+    let hostOptions = '<option value="">Select host...</option>';
     let html = '<ul class="player-list">';
     for (let i = 0; i < sortedPlayers.length; i++) {
+        hostOptions += '<option value="' + sortedPlayers[i].player_id + '">' + sortedPlayers[i].username + '</option>';
         html += '<li class="player-item"><label><input type="checkbox" value="' + sortedPlayers[i].player_id + '" class="player-checkbox"> ' + sortedPlayers[i].username + '</label></li>';
     }
+    hostSelect.innerHTML = hostOptions;
+    installSearchableSelect(hostSelect, 'Search hosts…');
     html += '</ul>';
     playerList.innerHTML = html;
     installPlayerListSearch('playerSelectionList', 'Search players to add…');
@@ -2905,6 +2961,7 @@ function selectPlayerToAdd(playerId, playerName) {
 }
 
 async function confirmAddPlayer() {
+    if (needsLateJoinSave()) return;
     if (!selectedPlayerToAdd) return;
     const messageDiv = document.getElementById('addPlayerToSessionMessage');
     const addBtn = document.getElementById('confirmAddPlayerBtn');
@@ -2922,17 +2979,15 @@ async function confirmAddPlayer() {
         if (addBtn) setButtonLoading(addBtn, false);
     } else {
         const startingScore = data.starting_score || 0;
-        showStatusToast('Player added');
-        messageDiv.innerHTML = '<div class="success">Player added successfully!' + (startingScore > 0 ? ' (Starting with ' + startingScore + ' points)' : '') + '</div>';
+        showStatusToast('Player added' + (startingScore > 0 ? ' (Starting with ' + startingScore + ' points)' : ''));
         currentSession.players_involved = data.players_involved;
         currentSession.player_join_info = data.player_join_info;
+        currentSession.joinScorePending = false;
         const newPlayer = allPlayers.find(p => String(p.player_id) === String(selectedPlayerToAdd));
         if (newPlayer) sessionPlayers.push(newPlayer);
-        setTimeout(function() {
-            closeAddPlayerModal();
-            showActiveSession(undefined, Array.isArray(data.hands) ? data.hands : null);
-            if (addBtn) setButtonLoading(addBtn, false);
-        }, 1500);
+        closeAddPlayerModal();
+        if (addBtn) setButtonLoading(addBtn, false);
+        showActiveSession(undefined, Array.isArray(data.hands) ? data.hands : null);
     }
 }
 
@@ -3178,6 +3233,7 @@ async function resumeSession(sessionId, buttonElement, requestedIntentId, skipHi
         revision: Number(sessionData.revision || 1)
     };
     currentSessionHands = handsData.slice();
+    currentSession.joinScorePending = refreshLateJoinStarts(currentSession, handsData);
     currentHandNumber = handsData.length === 0 ? 1 : Math.max(...handsData.map(h => h.hand_number)) + 1;
     showActiveSession(intentId, handsData, skipHistory);
     if (buttonElement) setButtonLoading(buttonElement, false);
@@ -3264,7 +3320,7 @@ async function saveEditedSession(event) {
     } else {
         currentSession.notes = escapeHtml(notes);
         currentSession.tags = escapeHtml(tags);
-        if (window._pendingPhotoUrl !== undefined) {
+        if (window._pendingPhotoUrl !== undefined && window._pendingPhotoUrl !== (currentSession.photo_url || '')) {
             const photoData = await apiCall('updateSessionPhoto', {
                 session_id: currentSession.session_id,
                 photo_url: window._pendingPhotoUrl,
@@ -3282,9 +3338,9 @@ async function saveEditedSession(event) {
             currentSession.photo_url = window._pendingPhotoUrl;
         }
         showStatusToast('Session changes saved');
-        messageDiv.innerHTML = '<div class="success">Session updated!</div>';
         displaySessionMetadata('activeSessionMetadata');
-        setTimeout(function() { closeEditSessionModal(); setButtonLoading(saveBtn, false); }, 1000);
+        closeEditSessionModal();
+        setButtonLoading(saveBtn, false);
     }
 }
 
@@ -3334,6 +3390,7 @@ async function recoverClosedSession(sessionId) {
 }
 
 async function endSession(event) {
+    if (needsLateJoinSave()) return;
     if (!confirm('End this session?')) return;
     const intentId = beginNavigationIntent();
     const endBtn = event.target;
@@ -3557,6 +3614,7 @@ async function recoverSubmittedHand(payload) {
                 success: true,
                 hand_number: Number(payload.hand_number),
                 hands: state.hands,
+                recoveredJoinInfo: state.session.player_join_info,
                 revision: Number(state.session.revision || 1),
                 recovered: true
             }
@@ -3564,6 +3622,26 @@ async function recoverSubmittedHand(payload) {
     }
     if (submittedRows.length) return { status: 'conflict', state: state };
     return { status: 'not_saved', state: state };
+}
+
+async function syncSubmittedJoinInfo(session, payload, data, expectedRevision) {
+    if (typeof data.player_join_info === 'string') {
+        applySavedJoinInfo(session, data);
+        return;
+    }
+    if (data.recoveredJoinInfo) session.player_join_info = data.recoveredJoinInfo;
+    const changed = refreshLateJoinStarts(session, data.hands);
+    if (!changed && !session.joinScorePending) return;
+    session.joinScorePending = true;
+    // On 2.2.1 only an edit persists a changed start after a replay. Re-save
+    // the exact confirmed hand once, never a different revision or another device's edit.
+    if (session !== currentSession || Number(data.revision) !== expectedRevision || session.revision !== expectedRevision ||
+        !Array.isArray(data.hands) || !submittedHandMatchesState(payload, data.hands)) return;
+    const sameNote = data.hands.every(row => Number(row.hand_number) !== Number(payload.hand_number) ||
+        (row.comment || '') === escapeHtml(payload.comment));
+    if (!sameNote) return;
+    const result = await apiCall('updateHand', { ...payload, client_request_id: createClientRequestId() });
+    if (!result.error) applySavedJoinInfo(session, result);
 }
 
 async function submitHand(event) {
@@ -3603,7 +3681,10 @@ async function submitHand(event) {
         comment: comment,
         client_request_id: createClientRequestId()
     };
+    const session = currentSession;
+    const expectedRevision = Number(session.revision || 1) + 1;
     let data = await apiCall('addHand', payload);
+    if (currentSession !== session) return;
     if (data.error && isTransientApiFailure(data)) {
         messageDiv.innerHTML = '<div class="pin-progress"><span class="loading-spinner" aria-hidden="true"></span><span>Checking whether the hand saved…</span></div>';
         const recovery = await recoverSubmittedHand(payload);
@@ -3637,11 +3718,17 @@ async function submitHand(event) {
         hapticFeedback('error');
         setButtonLoading(submitBtn, false);
     } else {
+        if (currentSession !== session) return;
         if (data.revision) currentSession.revision = Number(data.revision);
+        await syncSubmittedJoinInfo(session, payload, data, expectedRevision);
+        if (currentSession !== session) return;
         currentHandNumber = Number(data.hand_number || currentHandNumber) + 1;
         hapticFeedback('success');
         showStatusToast('Hand saved');
         setupHandInputs();
+        if (session.joinScorePending) {
+            messageDiv.innerHTML = '<div class="error" role="alert">Hand saved. Refresh the session and check the late player’s starting score before continuing. Save an edit to this hand to recalculate it.</div>';
+        }
         await updateSessionScores(Array.isArray(data.hands) ? data.hands : null, { silent: true });
         setButtonLoading(submitBtn, false);
     }
@@ -3811,23 +3898,23 @@ async function saveEditedHand(event) {
     }
     const comment = document.getElementById('editHandComment').value.trim();
     let hostPlayer = allPlayers.find(p => p.player_id == currentSession.host_player_id);
+    const session = currentSession;
     const data = await apiCall('updateHand', {
         session_id: currentSession.session_id, hand_number: currentEditingHand,
         ...handScorePayload(scores, lockoutPlayerId),
         editor_name: hostPlayer ? hostPlayer.username : 'Unknown',
         comment: comment
     });
+    if (currentSession !== session) return;
     if (data.error) {
         messageDiv.innerHTML = actionErrorHtml(data, 'The hand could not be updated.', true);
         setButtonLoading(saveBtn, false);
     } else {
+        applySavedJoinInfo(currentSession, data);
         showStatusToast('Hand changes saved');
-        messageDiv.innerHTML = '<div class="success">Hand updated!</div>';
-        setTimeout(function() {
-            closeEditModal();
-            updateSessionScores(Array.isArray(data.hands) ? data.hands : null);
-            setButtonLoading(saveBtn, false);
-        }, 1000);
+        closeEditModal();
+        setButtonLoading(saveBtn, false);
+        await updateSessionScores(Array.isArray(data.hands) ? data.hands : null);
     }
 }
 
@@ -3841,16 +3928,19 @@ async function deleteHand(handNumber, event) {
     if (!confirm('Delete Hand ' + handNumber + '? This cannot be undone.')) return;
     if (event && event.target) setButtonLoading(event.target, true);
     let hostPlayer = allPlayers.find(p => p.player_id == currentSession.host_player_id);
+    const session = currentSession;
     const data = await apiCall('deleteHand', {
         session_id: currentSession.session_id, hand_number: handNumber,
         editor_name: hostPlayer ? hostPlayer.username : 'Unknown'
     });
+    if (currentSession !== session) return;
     if (data.error) {
         document.getElementById('handMessage').innerHTML =
             actionErrorHtml(data, 'The hand could not be deleted.', true);
         hapticFeedback('error');
         if (event && event.target) setButtonLoading(event.target, false);
     } else {
+        applySavedJoinInfo(currentSession, data);
         if (handNumber == currentHandNumber - 1) { currentHandNumber--; setupHandInputs(); }
         hapticFeedback('success');
         showStatusToast('Hand deleted');
@@ -4024,8 +4114,7 @@ document.getElementById('activeHandHistoryBottom').innerHTML =
         const falseLockoutRate = p.totalLockouts > 0 ? ((p.falseLockouts / p.totalLockouts) * 100).toFixed(1) : '0';
         const avgFalseLockoutScore = p.falseLockoutScores.length > 0 ? (p.falseLockoutScores.reduce((sum, s) => sum + s, 0) / p.falseLockoutScores.length).toFixed(2) : 'N/A';
         html += '<tr>';
-        const _pid = sessionPlayers.find(sp => sp.username === p.username).player_id;
-        html += '<td><strong>' + makePlayerLink(_pid, p.username) + '</strong>' + formatLateJoinBadge(p.joinHand, getPlayerStartingScore(_pid)) + ' ' + formatEloBadge(_pid) + '</td>';
+        html += '<td><strong>' + makePlayerLink(p.player_id, p.username) + '</strong>' + formatLateJoinBadge(p.joinHand, p.startingScore) + ' ' + formatEloBadge(p.player_id) + '</td>';
         html += '<td>' + p.total + '</td><td>' + handsPlayed + '</td><td>' + avgHand + '</td>';
         html += '<td>' + p.lockouts + '</td><td>' + lockoutRate + '%</td><td>' + avgLockoutScore + '</td>';
         html += '<td>' + p.falseLockouts + '</td><td>' + falseLockoutRate + '%</td><td>' + avgFalseLockoutScore + '</td>';
@@ -4045,11 +4134,14 @@ document.getElementById('activeHandHistoryBottom').innerHTML =
         const playerHandsData = {}, playerIdsArray = [];
         for (let i = 0; i < scores.length; i++) {
             const p = scores[i];
-            const playerId = sessionPlayers.find(sp => sp.username === p.username).player_id;
+            const playerId = p.player_id;
             playerIdsArray.push(playerId);
             playerHandsData[playerId] = p.hands.map(h => h.score);
         }
-        setTimeout(function() { drawActiveWormChart(playerHandsData, playerIdsArray); drawActiveManhattanChart(playerHandsData, playerIdsArray); }, 100);
+        queueChartDraw('activeWormChart', function() {
+            drawActiveWormChart(playerHandsData, playerIdsArray);
+            drawActiveManhattanChart(playerHandsData, playerIdsArray);
+        });
     }
 
     await displayHandHistory(handsData);
@@ -4059,10 +4151,6 @@ document.getElementById('activeHandHistoryBottom').innerHTML =
 // ACTIVE SESSION CHARTS
 // ============================================
 function drawActiveWormChart(playerHands, playerIds) {
-    if (!window.Chart) {
-        loadChartLibrary().then(function() { drawActiveWormChart(playerHands, playerIds); }).catch(function() {});
-        return;
-    }
     const ctx = document.getElementById('activeWormChart');
     if (!ctx) return;
     const datasets = [], colors = ['#667eea', '#f5576c', '#4facfe', '#00f2fe', '#fa709a'];
@@ -4102,10 +4190,6 @@ function drawActiveWormChart(playerHands, playerIds) {
 }
 
 function drawActiveManhattanChart(playerHands, playerIds) {
-    if (!window.Chart) {
-        loadChartLibrary().then(function() { drawActiveManhattanChart(playerHands, playerIds); }).catch(function() {});
-        return;
-    }
     const ctx = document.getElementById('activeManhattanChart');
     if (!ctx) return;
     const colors = CHART_COLORS;
@@ -4133,7 +4217,6 @@ async function loadPreviousSessions(requestedIntentId, options) {
         ? requestedIntentId
         : getNavigationIntent();
     const contentDiv = document.getElementById('previousSessionsContent');
-    const loadingStartedAt = Date.now();
     const cacheKey = apiCacheKey('getPreviousSessionsData', {});
     const storedSnapshot = hydrateStoredReadSnapshot('getPreviousSessionsData', {});
     if (!allPlayers.length) {
@@ -4216,16 +4299,6 @@ async function loadPreviousSessions(requestedIntentId, options) {
     window.sessionsHandsCache = {};
     for (let i = 0; i < completedSessions.length; i++) window.sessionsHandsCache[completedSessions[i].session.session_id] = completedSessions[i].hands;
 
-    if (!options.preserveContent && !hasSavedSessions) {
-        const minimumShimmerMs = 450;
-        const remainingShimmerMs = Math.max(0, minimumShimmerMs - (Date.now() - loadingStartedAt));
-        if (remainingShimmerMs > 0) await waitForRetry(remainingShimmerMs);
-        if (!isCurrentNavigationIntent(intentId)) {
-            if (finishInitialRefreshFeedback) finishInitialRefreshFeedback(null);
-            return false;
-        }
-    }
-
     if (completedSessions.length === 0) {
         contentDiv.innerHTML = '<div class="placeholder-content"><h3>No Completed Sessions</h3><p>Complete a session to see it here!</p></div>';
         if (finishInitialRefreshFeedback) finishInitialRefreshFeedback(historyBundle);
@@ -4292,7 +4365,7 @@ html += '<div class="session-item-header">';
 html += '<div class="session-item-heading-copy"><span class="session-item-title">' + safeDisplayHtml(session.title) + '</span><span class="session-host-label">Hosted by ' +
             makePlayerLink(session.host_player_id, getPlayerName(session.host_player_id), 'event.stopPropagation();') + '</span></div>';
         if (session.photo_url && session.photo_url !== '') {
-            html += '<img src="' + session.photo_url + '" alt="Session thumbnail" class="session-photo-thumbnail" onclick="event.stopPropagation(); openPhotoFullscreen(\'' + session.photo_url + '\')">';
+            html += '<img src="' + session.photo_url + '" alt="Session thumbnail" class="session-photo-thumbnail" loading="lazy" decoding="async" onclick="event.stopPropagation(); openPhotoFullscreen(\'' + session.photo_url + '\')">';
         }
         html += '</div>';
         html += '<div class="session-item-info">';
@@ -4346,9 +4419,7 @@ html += '<div class="session-item-heading-copy"><span class="session-item-title"
     if (cachedPlayersAvailable && playersNeedRefresh) {
         ensurePlayersLoaded().catch(function() {});
     }
-    const storedSnapshotNeedsRefresh = Boolean(storedSnapshot &&
-        Date.now() - Number(storedSnapshot.stored_at) >= READ_SNAPSHOT_REFRESH_MS);
-    if (!options.skipStoredRefresh && storedSnapshotNeedsRefresh && !initialRequestUsesServer) {
+    if (!options.skipStoredRefresh && storedSnapshot?.needsRefresh) {
         const finishRefreshFeedback = beginDelayedRefreshFeedback(
             contentDiv,
             'previousSessionsRefreshStatus',
@@ -4562,23 +4633,17 @@ document.getElementById('sessionDetailHandHistory').innerHTML = handHistoryHtml;
     document.getElementById('sessionDetailGraphs').innerHTML = graphsHtml;
     showScreen('sessionDetailScreen', Boolean(skipHistory), intentId);
     saveRefreshRoute('sessionDetailScreen', { session_id: session.session_id });
-    setTimeout(function() {
+    queueChartDraw('wormChart', function() {
         if (!isCurrentNavigationIntent(intentId)) return;
         drawSessionWormChartWithJoinInfo(playerHandScores, sortedPlayers, playerJoinHands, session);
         drawSessionManhattanChartWithJoinInfo(playerHandScores, sortedPlayers, playerJoinHands, session);
-    }, 100);
+    });
 }
 
 // ============================================
 // COMPLETED SESSION CHARTS
 // ============================================
 function drawSessionWormChartWithJoinInfo(playerHandScores, sortedPlayers, playerJoinHands, session) {
-    if (!window.Chart) {
-        loadChartLibrary().then(function() {
-            drawSessionWormChartWithJoinInfo(playerHandScores, sortedPlayers, playerJoinHands, session);
-        }).catch(function() {});
-        return;
-    }
     const ctx = document.getElementById('wormChart');
     if (!ctx) return;
     const datasets = [], colors = ['#667eea', '#f5576c', '#4facfe', '#00f2fe', '#fa709a'];
@@ -4622,12 +4687,6 @@ function drawSessionWormChartWithJoinInfo(playerHandScores, sortedPlayers, playe
 }
 
 function drawSessionManhattanChartWithJoinInfo(playerHandScores, sortedPlayers, playerJoinHands, session) {
-    if (!window.Chart) {
-        loadChartLibrary().then(function() {
-            drawSessionManhattanChartWithJoinInfo(playerHandScores, sortedPlayers, playerJoinHands, session);
-        }).catch(function() {});
-        return;
-    }
     const ctx = document.getElementById('manhattanChart');
     if (!ctx) return;
     const colors = CHART_COLORS;
@@ -4677,9 +4736,7 @@ async function loadStats(requestedIntentId, options) {
         contentDiv.innerHTML = statsLoadingSkeletonHtml();
     }
 
-    await ensurePlayersLoaded();
-    if (!isCurrentNavigationIntent(intentId)) return false;
-    const summary = await apiCall('getStatsSummary', {});
+    const [summary] = await Promise.all([apiCall('getStatsSummary', {}), ensurePlayersLoaded()]);
     if (!isCurrentNavigationIntent(intentId)) return false;
     if (summary.error) {
         contentDiv.innerHTML = loadErrorHtml(summary, 'Statistics could not be loaded.', 'showOverallStats()');
@@ -4687,7 +4744,7 @@ async function loadStats(requestedIntentId, options) {
     }
     if (!isCurrentNavigationIntent(intentId)) return false;
     displayOverallStats(summary.stats || {}, Number(summary.total_sessions || 0));
-    if (storedSnapshot && Date.now() - Number(storedSnapshot.stored_at) >= READ_SNAPSHOT_REFRESH_MS) {
+    if (storedSnapshot?.needsRefresh) {
         const finishRefreshFeedback = beginDelayedRefreshFeedback(
             contentDiv,
             'overallStatsRefreshStatus',
@@ -5042,18 +5099,14 @@ async function showHeadToHeadList(requestedIntentId, options) {
         contentDiv.innerHTML = listLoadingSkeletonHtml('Loading head-to-head records...', 3);
     }
 
-    await ensurePlayersLoaded();
-    if (!isCurrentNavigationIntent(intentId)) return;
-    const data = await apiCall('getHeadToHeadMatrix', {});
+    const [data] = await Promise.all([apiCall('getHeadToHeadMatrix', {}), ensurePlayersLoaded()]);
     if (!isCurrentNavigationIntent(intentId)) return;
     if (data.error) {
         contentDiv.innerHTML = loadErrorHtml(data, 'Head-to-head records could not be loaded.', 'showHeadToHeadList()');
         return;
     }
     renderHeadToHeadList(contentDiv, data);
-    const storedSnapshotNeedsRefresh = Boolean(storedSnapshot &&
-        Date.now() - Number(storedSnapshot.stored_at) >= READ_SNAPSHOT_REFRESH_MS);
-    if (!options.skipStoredRefresh && storedSnapshotNeedsRefresh) {
+    if (!options.skipStoredRefresh && storedSnapshot?.needsRefresh) {
         const finishRefreshFeedback = beginDelayedRefreshFeedback(
             contentDiv,
             'headToHeadRefreshStatus',
@@ -5117,7 +5170,6 @@ function renderHeadToHeadList(contentDiv, data) {
 
 async function quickCompare(p1Id, p2Id) {
     const intentId = beginNavigationIntent();
-    showScreen('statsScreen', false, intentId);
     await showPlayerComparison(intentId, p1Id, p2Id);
 }
 
@@ -5154,11 +5206,7 @@ async function showPlayerComparisonUI(requestedIntentId) {
     delete contentDiv.dataset.comparisonKey;
     installSearchableSelect('comparisonPlayer1', 'Search player one…');
     installSearchableSelect('comparisonPlayer2', 'Search player two…');
-    setTimeout(function() {
-        if (!isCurrentNavigationIntent(intentId)) return;
-        const btn = document.getElementById('comparePlayersBtn');
-        if (btn) btn.addEventListener('click', showPlayerComparison);
-    }, 50);
+    document.getElementById('comparePlayersBtn').addEventListener('click', showPlayerComparison);
     return true;
 }
 
@@ -5181,7 +5229,7 @@ async function showPlayerComparison(requestedIntentId, requestedPlayer1Id, reque
     if (!p1Id || !p2Id) { contentDiv.innerHTML = '<div class="error">Please select two players</div>'; return; }
     if (p1Id === p2Id) { contentDiv.innerHTML = '<div class="error">Please select two different players</div>'; return; }
     const loadingComparisonLabel = getPlayerName(p1Id) + ' vs ' + getPlayerName(p2Id);
-    const comparisonParams = { player1_id: p1Id, player2_id: p2Id };
+    const comparisonParams = { player1_id: p1Id, player2_id: p2Id, summary_only: '1' };
     const comparisonKey = String(p1Id) + ':' + String(p2Id);
     const storedSnapshot = hydrateStoredReadSnapshot('getPlayerComparisonDetailed', comparisonParams);
     const showingSameComparison = contentDiv.dataset.statsView === 'comparison' &&
@@ -5200,15 +5248,16 @@ async function showPlayerComparison(requestedIntentId, requestedPlayer1Id, reque
             '</div>';
     }
 
-    showScreen('statsScreen', Boolean(options.skipHistory), intentId);
+    if (!options.preserveContent) showScreen('statsScreen', Boolean(options.skipHistory), intentId);
     saveRefreshRoute('statsScreen', {
         view: 'comparison',
         player1_id: p1Id,
         player2_id: p2Id
     });
-    await ensurePlayersLoaded();
-    if (!isCurrentNavigationIntent(intentId)) return;
-    const data = await apiCall('getPlayerComparisonDetailed', comparisonParams);
+    const [data] = await Promise.all([
+        apiCall('getPlayerComparisonDetailed', comparisonParams),
+        ensurePlayersLoaded()
+    ]);
     if (!isCurrentNavigationIntent(intentId)) return;
     if (data.error) {
         contentDiv.innerHTML = loadErrorHtml(
@@ -5312,9 +5361,7 @@ async function showPlayerComparison(requestedIntentId, requestedPlayer1Id, reque
     contentDiv.innerHTML = html;
     contentDiv.dataset.statsView = 'comparison';
     contentDiv.dataset.comparisonKey = comparisonKey;
-    const storedSnapshotNeedsRefresh = Boolean(storedSnapshot &&
-        Date.now() - Number(storedSnapshot.stored_at) >= READ_SNAPSHOT_REFRESH_MS);
-    if (!options.skipStoredRefresh && storedSnapshotNeedsRefresh) {
+    if (!options.skipStoredRefresh && storedSnapshot?.needsRefresh) {
         const finishRefreshFeedback = beginDelayedRefreshFeedback(
             contentDiv,
             'comparisonRefreshStatus',
@@ -5804,9 +5851,7 @@ async function loadPlayersScreen(requestedIntentId) {
         return true;
     }
     contentDiv.innerHTML = playerGridLoadingSkeletonHtml('Loading players...');
-    await ensurePlayersLoaded();
-    if (!isCurrentNavigationIntent(intentId)) return false;
-    await loadEloRatings();
+    await Promise.all([ensurePlayersLoaded(), loadEloRatings()]);
     if (!isCurrentNavigationIntent(intentId)) return false;
     return renderPlayersDirectory(contentDiv);
 }
@@ -5825,7 +5870,7 @@ function renderPlayersDirectory(contentDiv) {
         const avatarUrl = p.avatar_url || '';
         let avatarHtml;
         if (avatarUrl) {
-            avatarHtml = '<img src="' + avatarUrl + '" class="player-card-avatar" alt="Profile photo for ' + escapeAttr(p.username) + '">';
+            avatarHtml = '<img src="' + avatarUrl + '" class="player-card-avatar" loading="lazy" decoding="async" alt="Profile photo for ' + escapeAttr(p.username) + '">';
         } else {
             avatarHtml = '<div class="player-card-avatar-placeholder">' + p.username.charAt(0).toUpperCase() + '</div>';
         }
@@ -6026,7 +6071,7 @@ function renderPlayerProfile(data) {
 
     // Draw ELO chart after DOM update
     if (elo.history.length >= 2) {
-        setTimeout(function() { drawProfileEloChart(elo.history); }, 100);
+        queueChartDraw('profileEloCanvas', function() { drawProfileEloChart(elo.history); });
     }
 }
 
@@ -6183,10 +6228,6 @@ function showAchievementInfo(key) {
 }
 
 function drawProfileEloChart(history) {
-    if (!window.Chart) {
-        loadChartLibrary().then(function() { drawProfileEloChart(history); }).catch(function() {});
-        return;
-    }
     const ctx = document.getElementById('profileEloCanvas');
     if (!ctx) return;
     const labels = history.map(function(e, i) { return 'S' + (i + 1); });

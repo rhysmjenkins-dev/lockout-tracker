@@ -1,5 +1,30 @@
 # Changelog
 
+## v2.4-beta.5 — 2026-12-16
+
+### Late-join scores
+
+- Replaying a deleted hand now updates the starting score of players who joined later. The calculation uses each participant's running total before the join, including any earlier late starts. Players joining together receive the same rounded average.
+- Hand entry, Current Scores, the floating tally, the Scores table and the Worm graph use the corrected starts after a save, edit, deletion or reload. No changes are applied to completed games.
+- With Apps Script 2.2.1, the tracker can save a changed start by re-saving the confirmed hand once with the same scores, note and lockout. If it cannot verify the correction, it warns the scorer before another player joins or the session ends.
+
+### Responsiveness
+
+- Removed fixed waits after confirmed edits and late joins. Editing session notes or tags skips the photo save when the photo is unchanged.
+- Screens open immediately with a shorter transition and respect reduced motion. Players, Stats, Head-to-Head and Compare can load independent data together. Expired views avoid duplicate refreshes.
+- The player picker builds the host list in one pass. Photos and podcast durations load as they approach the screen. Returning to Podcasts keeps the playback position.
+- Graphs draw when ready and skip replaced canvases. Desktop score order, mobile entry order, drafts and scoring rules are unchanged.
+
+### Apps Script 2.2.2
+
+- The separate backend update saves corrected starts in the original hand operation and checks them again before calculating the final scores and Elo. It reuses hand data when editing, deleting or adding a player, groups contiguous deletions and counts rated hands for all players in one pass.
+- Elo and Compare can request smaller responses. Full history and the original responses remain available. The browser also works with Apps Script 2.2.1. The server optimisations require a separate Apps Script deployment. No Sheet layout change is needed.
+
+### Checks
+
+- Tested the replay from hand 3 that changes a hand 4 starting score from 4 to 12, including a reload, false lockout, No Lockout, an unchanged average and a conflicting save.
+- Compared desktop and mobile gameplay, graphs, profiles, navigation, photo saves, audio playback, session closure and Elo with the previous beta using offline data.
+
 ## v2.4-beta.4 — 2026-12-08
 
 ### Hand entry
