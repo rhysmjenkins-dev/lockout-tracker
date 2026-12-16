@@ -1,8 +1,8 @@
-// Lockout Tracker v2.2.1 - Apps Script runtime bundle
+// Lockout Tracker v2.2.2 - Apps Script runtime bundle
 // This file is the GitHub source of truth for the deployed backend.
 // The bundled sections are retained in one file; completed migration code is excluded.
 // ===== Code.gs =====
-var V2_VERSION = '2.2.1';
+var V2_VERSION = '2.2.2';
 var V2_READ_ACTIONS = {
 getPlayers: true,
 getSessions: true,
@@ -93,7 +93,17 @@ return !item.session || String(item.session.status || '').toLowerCase() !== 'voi
 });
 case 'getHeadToHeadMatrix': return getHeadToHeadMatrix();
 case 'getPlayerComparisonDetailed':
-return getPlayerComparisonDetailed(v2Id(p.player1_id, 'Player 1'), v2Id(p.player2_id, 'Player 2'));
+var comparison = getPlayerComparisonDetailed(v2Id(p.player1_id, 'Player 1'), v2Id(p.player2_id, 'Player 2'));
+if (p.summary_only === '1') {
+// The comparison screen links to full sessions separately. Keep the aggregates and links.
+delete comparison.all_sessions_player1;
+delete comparison.all_sessions_player2;
+comparison.sessions_together.forEach(function(session) {
+delete session.p1_hands;
+delete session.p2_hands;
+});
+}
+return comparison;
 case 'getEloRatings': return getEloRatings();
 case 'getEloHistory': return getEloHistory(v2Id(p.player_id, 'Player'));
 case 'getEloHistoryAll': return sheetToObjects('elo_history');
@@ -119,15 +129,26 @@ return sheetToObjects('elo_history');
 })
 };
 case 'getEloStatsData':
-return {
-elo_ratings: v2CachedReadComponent('getEloRatings', {}, function() { return getEloRatings(); }),
-sessions_with_hands: v2CachedReadComponent('getCompletedSessionsWithHands', {}, function() {
-return v2GetCompletedSessionsWithHands();
-}),
-elo_history_all: v2CachedReadComponent('getEloHistoryAll', {}, function() {
-return sheetToObjects('elo_history');
-})
+var eloData = {
+elo_ratings: v2CachedReadComponent('getEloRatings', {}, function() { return getEloRatings(); })
 };
+// Chart metadata must stay separate from the full session history cache.
+if (p.chart_only === '1') {
+eloData.chart_sessions = getSessions().filter(isSessionCompleted).map(function(session) {
+return { session: {
+session_id: session.session_id, title: session.title, tags: session.tags,
+date_started: session.date_started, date_ended: session.date_ended
+} };
+});
+} else {
+eloData.sessions_with_hands = v2CachedReadComponent('getCompletedSessionsWithHands', {}, function() {
+return v2GetCompletedSessionsWithHands();
+});
+}
+eloData.elo_history_all = v2CachedReadComponent('getEloHistoryAll', {}, function() {
+return sheetToObjects('elo_history');
+});
+return eloData;
 case 'getSessionState':
 var stateSessionId = v2Id(p.session_id, 'Session');
 var stateSession = getSession(stateSessionId);
@@ -153,16 +174,12 @@ return !item.session || String(item.session.status || '').toLowerCase() !== 'voi
 }
 function v2GetActiveSessionsWithHands() {
 return v2GetVisibleSessionsWithHands().filter(function(item) {
-if (!item.session) return false;
-var ended = String(item.session.date_ended || '').trim();
-return ended === '' || ended === 'null' || ended === 'undefined';
+return item.session && !isSessionCompleted(item.session);
 });
 }
 function v2GetCompletedSessionsWithHands() {
 return v2GetVisibleSessionsWithHands().filter(function(item) {
-if (!item.session) return false;
-var ended = String(item.session.date_ended || '').trim();
-return ended !== '' && ended !== 'null' && ended !== 'undefined';
+return item.session && isSessionCompleted(item.session);
 });
 }
 function v2GetPublicPlayers() {
@@ -878,9 +895,11 @@ var result = v2MutateSession(p, requestId, 'ADDED_PLAYER_TO_SESSION', function(c
 v2AssertPlayersExist([String(playerId)]);
 var players = v2IdList(context.object.players_involved, 'Players');
 if (players.indexOf(String(playerId)) !== -1) throw v2Error('DUPLICATE', 'Player is already in this session.');
-var nextHand = v2NextHandNumber(context.id);
+var sessionHands = getHands(context.id);
+var nextHand = v2NextHandNumberFromHands(sessionHands);
 if (joinHand !== nextHand) throw v2Error('SESSION_CONFLICT', 'Late joiners must start on the next hand.');
-var startingScore = v2StartingScoreBeforeHand(context.object, context.id, joinHand);
+context.object.player_join_info = v2RecalculateLateJoinStartingScores(context.object, context.id, sessionHands);
+var startingScore = v2StartingScoreBeforeHand(context.object, sessionHands, joinHand);
 players.push(String(playerId));
 var joinInfo = v2ParsePlayerJoinInfo(context.object);
 joinInfo[String(playerId)] = { hand: joinHand, starting_score: startingScore };
@@ -891,10 +910,11 @@ player_join_info: JSON.stringify(joinInfo)
 return {
 players_involved: players.join(','),
 player_join_info: JSON.stringify(joinInfo),
+hands: sessionHands,
 starting_score: startingScore
 };
 });
-result.hands = getHands(v2Id(p.session_id, 'Session'));
+if (result.replayed) result.hands = getHands(v2Id(p.session_id, 'Session'));
 return result;
 }
 function v2CloseSession(p, requestId) {
@@ -905,6 +925,8 @@ var skipElo = false;
 var result = v2MutateSession(p, requestId, 'CLOSED', function(context) {
 var sessionHands = getHands(context.id);
 if (!sessionHands.length) throw v2Error('VALIDATION', 'Add at least one hand before closing the session.');
+// Also cover active games reopened after an earlier server saved a stale start.
+v2SyncLateJoinScores(context, sessionHands);
 var finalScores = v2GetFinalSessionScoresFromHands(context.object, sessionHands);
 skipElo = hasSessionTag(context.object, 'testing');
 v2SetRowValues(context.sheet, context.rowNumber, context.headers, {
@@ -930,9 +952,7 @@ function v2AddHand(p, requestId) {
 return v2WriteHand(p, requestId, false);
 }
 function v2UpdateHand(p, requestId) {
-var result = v2WriteHand(p, requestId, true);
-result.hands = getHands(v2Id(p.session_id, 'Session'));
-return result;
+return v2WriteHand(p, requestId, true);
 }
 function v2GetHandWriteState(sessionId) {
 var allHands = sheetToObjects('hands');
@@ -944,18 +964,17 @@ if (handId > maxHandId) maxHandId = handId;
 if (String(allHands[i].session_id) === String(sessionId)) sessionHands.push(allHands[i]);
 }
 return {
+allHands: allHands,
 hands: sessionHands,
 nextHandId: maxHandId + 1
 };
 }
 function v2WriteHand(p, requestId, isUpdate) {
 var handNumber = v2Integer(p.hand_number, 'Hand number', 1, 10000);
-var prepared = null;
-var existingHands = null;
-var insertedHands = null;
-var result = v2MutateSession(p, requestId, isUpdate ? 'UPDATED_HAND' : 'ADDED_HAND', function(context) {
+return v2MutateSession(p, requestId, isUpdate ? 'UPDATED_HAND' : 'ADDED_HAND', function(context) {
 var handWriteState = v2GetHandWriteState(context.id);
-existingHands = handWriteState.hands;
+var existingHands = handWriteState.hands;
+var insertedHands = [];
 var nextHand = v2NextHandNumberFromHands(existingHands);
 if (!isUpdate && handNumber !== nextHand) {
 throw v2Error('SESSION_CONFLICT', 'Another hand was saved first. Reload the session.');
@@ -966,9 +985,9 @@ return Number(hand.hand_number) === Number(handNumber);
 if (isUpdate && (handNumber >= nextHand || !handExists)) {
 throw v2Error('NOT_FOUND', 'That hand no longer exists.');
 }
-prepared = v2PrepareHand(context.object, handNumber, p);
+var prepared = v2PrepareHand(context.object, handNumber, p);
 var handSheet = getSheet('hands');
-var existingRows = isUpdate ? v2ExistingHandRows(handSheet, context.id, handNumber) : {};
+var existingRows = isUpdate ? v2ExistingHandRows(handWriteState.allHands, context.id, handNumber) : {};
 var nextId = isUpdate ? 0 : handWriteState.nextHandId;
 var rows = [];
 for (var i = 0; i < prepared.scores.length; i++) {
@@ -1011,25 +1030,17 @@ lockout_score: row[8]
 });
 }
 }
-var updatedHands = !isUpdate ? (existingHands || []).concat(insertedHands || []) : null;
-if (isUpdate) {
-var recalculatedJoinInfo = v2RecalculateLateJoinStartingScores(context.object, context.id, updatedHands);
-if (recalculatedJoinInfo !== String(context.object.player_join_info || '{}')) {
-v2SetRowValues(context.sheet, context.rowNumber, context.headers, {
-player_join_info: recalculatedJoinInfo
-});
-}
-}
+var updatedHands = isUpdate ? getHands(context.id) : existingHands.concat(insertedHands);
+// A new row can replace a deleted hand that precedes another player's join.
+var joinInfo = v2SyncLateJoinScores(context, updatedHands);
 return {
 hand_number: handNumber,
+hands: updatedHands,
+player_join_info: joinInfo,
 false_lockout: prepared.falseLockout,
 lockout_score: prepared.rawLockoutScore
 };
 });
-if (!isUpdate && result && !result.replayed) {
-result.hands = (existingHands || []).concat(insertedHands || []);
-}
-return result;
 }
 function v2GetFinalSessionScores(session, sessionId) {
 return v2GetFinalSessionScoresFromHands(session, getHands(sessionId));
@@ -1049,16 +1060,16 @@ if (a.total !== b.total) return a.total - b.total;
 return Number(a.player_id) - Number(b.player_id);
 });
 }
-function v2ExistingHandRows(sheet, sessionId, handNumber) {
-var data = sheet.getDataRange().getValues();
+// sheetToObjects omits only the header, so index 0 is physical row 2.
+function v2ExistingHandRows(data, sessionId, handNumber) {
 var result = {};
-for (var i = 1; i < data.length; i++) {
-if (String(data[i][1]) !== String(sessionId) || Number(data[i][2]) !== Number(handNumber)) continue;
-var playerId = String(data[i][3]);
+for (var i = 0; i < data.length; i++) {
+if (String(data[i].session_id) !== String(sessionId) || Number(data[i].hand_number) !== Number(handNumber)) continue;
+var playerId = String(data[i].player_id);
 if (result[playerId]) {
 throw v2Error('DATA_INTEGRITY', 'The stored hand contains a duplicate player.');
 }
-result[playerId] = { row_number: i + 1, hand_id: data[i][0] };
+result[playerId] = { row_number: i + 2, hand_id: data[i].hand_id };
 }
 return result;
 }
@@ -1083,22 +1094,19 @@ range.setValues(values);
 }
 function v2DeleteHand(p, requestId) {
 var handNumber = v2Integer(p.hand_number, 'Hand number', 1, 10000);
-var result = v2MutateSession(p, requestId, 'DELETED_HAND', function(context) {
-var latest = v2NextHandNumber(context.id) - 1;
+return v2MutateSession(p, requestId, 'DELETED_HAND', function(context) {
+var state = v2GetHandWriteState(context.id);
+var latest = v2NextHandNumberFromHands(state.hands) - 1;
 if (handNumber !== latest || latest < 1) {
 throw v2Error('SESSION_CONFLICT', 'Only the latest hand can be deleted.');
 }
-v2DeleteHandRows(getSheet('hands'), context.id, handNumber);
-var recalculatedJoinInfo = v2RecalculateLateJoinStartingScores(context.object, context.id);
-if (recalculatedJoinInfo !== String(context.object.player_join_info || '{}')) {
-v2SetRowValues(context.sheet, context.rowNumber, context.headers, {
-player_join_info: recalculatedJoinInfo
+v2DeleteHandRows(getSheet('hands'), state.allHands, context.id, handNumber);
+var remainingHands = state.hands.filter(function(hand) {
+return Number(hand.hand_number) !== handNumber;
 });
-}
-return { hand_number: handNumber };
+var joinInfo = v2SyncLateJoinScores(context, remainingHands);
+return { hand_number: handNumber, hands: remainingHands, player_join_info: joinInfo };
 });
-result.hands = getHands(v2Id(p.session_id, 'Session'));
-return result;
 }
 function v2UpdatePlayerProfile(p, requestId) {
 var playerId = v2Id(p.player_id, 'Player');
@@ -1204,7 +1212,10 @@ replayed: true
 if (details.hand_number !== null && details.hand_number !== undefined) {
 replay.hand_number = Number(details.hand_number);
 }
-if (action === 'ADDED_HAND') replay.hands = getHands(sessionId);
+if (action === 'ADDED_HAND' || action === 'UPDATED_HAND' || action === 'DELETED_HAND') {
+replay.hands = getHands(sessionId);
+replay.player_join_info = getSession(sessionId).player_join_info || '{}';
+}
 return replay;
 }
 return null;
@@ -1336,24 +1347,24 @@ return players.filter(function(pid) {
 return !joinInfo[pid] || Number(joinInfo[pid].hand || 1) <= handNumber;
 });
 }
-function v2NextHandNumber(sessionId) {
-return v2NextHandNumberFromHands(getHands(sessionId));
-}
 function v2NextHandNumberFromHands(hands) {
 var max = 0;
 for (var i = 0; i < hands.length; i++) max = Math.max(max, Number(hands[i].hand_number || 0));
 return max + 1;
 }
-function v2DeleteHandRows(sheet, sessionId, handNumber) {
-var data = sheet.getDataRange().getValues();
+function v2DeleteHandRows(sheet, data, sessionId, handNumber) {
 var rows = [];
-for (var i = 1; i < data.length; i++) {
-if (String(data[i][1]) === String(sessionId) && Number(data[i][2]) === Number(handNumber)) rows.push(i + 1);
+for (var i = 0; i < data.length; i++) {
+if (String(data[i].session_id) === String(sessionId) && Number(data[i].hand_number) === Number(handNumber)) rows.push(i + 2);
 }
-for (var j = rows.length - 1; j >= 0; j--) sheet.deleteRow(rows[j]);
+// Delete each contiguous block from the bottom so unrelated rows stay intact.
+for (var j = rows.length - 1; j >= 0; j--) {
+var last = rows[j];
+while (j > 0 && rows[j - 1] === rows[j] - 1) j--;
+sheet.deleteRows(rows[j], last - rows[j] + 1);
 }
-function v2StartingScoreBeforeHand(session, sessionId, handNumber) {
-var hands = getHands(sessionId);
+}
+function v2StartingScoreBeforeHand(session, hands, handNumber) {
 var joinInfo = v2ParsePlayerJoinInfo(session);
 var totals = {};
 for (var i = 0; i < hands.length; i++) {
@@ -1408,6 +1419,17 @@ item.starting_score === '' || item.starting_score === null || item.starting_scor
 };
 });
 return result;
+}
+// Called inside the session lock with the same rows used for the response or final scores.
+function v2SyncLateJoinScores(context, hands) {
+var stored = String(context.object.player_join_info || '{}');
+if (stored === '{}') return stored;
+var updated = v2RecalculateLateJoinStartingScores(context.object, context.id, hands);
+if (updated !== stored) {
+v2SetRowValues(context.sheet, context.rowNumber, context.headers, { player_join_info: updated });
+context.object.player_join_info = updated;
+}
+return updated;
 }
 function v2RecalculateLateJoinStartingScores(session, sessionId, suppliedHands) {
 var joinInfo = v2ParsePlayerJoinInfo(session);
@@ -1686,15 +1708,19 @@ map[String(s.session_id)] = true;
 }
 return map;
 }
-function countHandsInSessions(hands, playerId, sessionIdMap) {
-var seen = {};
+function countHandsByPlayer(hands, sessionIdMap) {
+var counts = Object.create(null);
+var seen = new Set();
 for (var i = 0; i < hands.length; i++) {
 var hand = hands[i];
-if (String(hand.player_id) === String(playerId) && sessionIdMap[String(hand.session_id)]) {
-seen[hand.session_id + '_' + hand.hand_number] = true;
+if (!sessionIdMap[String(hand.session_id)]) continue;
+var pid = String(hand.player_id);
+var key = pid + '_' + hand.session_id + '_' + hand.hand_number;
+if (seen.has(key)) continue;
+seen.add(key);
+counts[pid] = (counts[pid] || 0) + 1;
 }
-}
-return Object.keys(seen).length;
+return counts;
 }
 function getLockoutScore(hand) {
 return (hand.lockout_score !== null && hand.lockout_score !== undefined && hand.lockout_score !== '')
@@ -1819,11 +1845,12 @@ var completedIds = {};
 for (var i = 0; i < sessions.length; i++) {
 if (isOfficialCompletedSession(sessions[i])) completedIds[String(sessions[i].session_id)] = true;
 }
+var handsByPlayer = countHandsByPlayer(hands, completedIds);
 var players = sheetToObjects('players');
 var result = [];
 for (var i = 0; i < players.length; i++) {
 var pid = String(players[i].player_id);
-var handsPlayed = countHandsInSessions(hands, pid, completedIds);
+var handsPlayed = handsByPlayer[pid] || 0;
 result.push({
 player_id: pid,
 username: players[i].username,
@@ -1914,11 +1941,7 @@ var ratedSessionIds = {};
 for (var i = 0; i < eloHistory.length; i++) {
 ratedSessionIds[String(eloHistory[i].session_id)] = true;
 }
-var handsPlayedCache = {};
-for (var i = 0; i < sortedPlayers.length; i++) {
-var pid = sortedPlayers[i];
-handsPlayedCache[pid] = countHandsInSessions(hands, pid, ratedSessionIds);
-}
+var handsPlayedCache = countHandsByPlayer(hands, ratedSessionIds);
 var ratingChanges = {};
 for (var i = 0; i < sortedPlayers.length; i++) ratingChanges[sortedPlayers[i]] = 0;
 for (var a = 0; a < sortedPlayers.length; a++) {
@@ -1927,8 +1950,8 @@ var pidA = sortedPlayers[a];
 var pidB = sortedPlayers[b];
 var expectedA = 1 / (1 + Math.pow(10, (ratings[pidB] - ratings[pidA]) / 400));
 var expectedB = 1 - expectedA;
-var kA = handsPlayedCache[pidA] < PROVISIONAL_HANDS ? PROVISIONAL_K : STANDARD_K;
-var kB = handsPlayedCache[pidB] < PROVISIONAL_HANDS ? PROVISIONAL_K : STANDARD_K;
+var kA = (handsPlayedCache[pidA] || 0) < PROVISIONAL_HANDS ? PROVISIONAL_K : STANDARD_K;
+var kB = (handsPlayedCache[pidB] || 0) < PROVISIONAL_HANDS ? PROVISIONAL_K : STANDARD_K;
 ratingChanges[pidA] += kA * (actualScores[pidA] - expectedA);
 ratingChanges[pidB] += kB * (actualScores[pidB] - expectedB);
 }
