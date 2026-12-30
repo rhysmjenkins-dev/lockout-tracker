@@ -13,8 +13,8 @@ const EDITORIAL_NOTE = String(process.env.PODCAST_EDITORIAL_NOTE || '').trim();
 const REPLACE_EXISTING = String(process.env.PODCAST_REPLACE_EXISTING || '').toLowerCase() === 'true';
 const PRESENTER_HANDOVER = String(process.env.PODCAST_PRESENTER_HANDOVER || '').toLowerCase() === 'true';
 const VOICE_STYLE = String(process.env.PODCAST_VOICE_STYLE || '').trim().toLowerCase();
-const TEXT_MODEL = process.env.PODCAST_TEXT_MODEL || 'gemini-3.8-flash';
-const TTS_MODEL = process.env.PODCAST_TTS_MODEL || 'gemini-3.8-flash-tts';
+const TEXT_MODEL = process.env.PODCAST_TEXT_MODEL || 'gemini-3.5-flash-lite';
+const TTS_MODEL = process.env.PODCAST_TTS_MODEL || 'gemini-3.1-flash-tts-preview';
 
 function readApiUrl() {
   const config = fs.readFileSync(path.join(ROOT, 'config.js'), 'utf8');
@@ -414,21 +414,10 @@ function responseAudio(body) {
 
 async function generateTurnAudio(turn, wavPath) {
   const profile = speakerAudioProfile(turn.speaker);
-  // Gemini 3.8 TTS supports structured speech_metadata. Keep the spoken
-  // transcript separate from delivery guidance so instructions are not read aloud.
-  const style = turn.speaker === 'Roy'
-    ? 'Dry, understated, gruff Irish sports-pundit delivery; clipped phrasing, sceptical and deadpan, with reluctant praise. Conversational, never theatrical or hostile.'
-    : 'Warm, cheerful, relaxed British sports-presenter delivery; naturally upbeat and friendly, lightly amused, never posh or theatrical.';
+  const directorNotes = `${profile.direction}\n\nRead only the following line exactly as written. Do not say the presenter name, add narration or use another voice.\n\n${turn.text}`;
   const body = await callGeminiInteraction(TTS_MODEL, {
-    input: [{
-      type: 'user_input',
-      content: [{
-        type: 'text',
-        text: turn.text,
-        annotations: [{ type: 'speech_metadata', style }]
-      }]
-    }],
-    response_format: { type: 'audio', mime_type: 'audio/wav' },
+    input: directorNotes,
+    response_format: { type: 'audio' },
     generation_config: { speech_config: [{ voice: profile.voice }] }
   });
   fs.writeFileSync(wavPath, responseAudio(body));
